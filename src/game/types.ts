@@ -1,0 +1,50 @@
+export type Rarity = 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
+export type Species = 'slime' | 'golem' | 'fox' | 'owl' | 'drake';
+export type EggKind = 'wood' | 'crystal';
+export type SkillId = 'woodMult' | 'swing' | 'petSlot' | 'autoCrit' | 'startStrength';
+export type SheetId = 'upgrades' | 'pets' | 'boss' | 'prestige';
+export type TreeKind = 'pine' | 'oak' | 'birch' | 'crystal' | 'immortal';
+
+export interface Pet {
+  id: string;
+  species: Species;
+  rarity: Rarity;
+  woodMult: number;
+  damageMult: number;
+  critAdd: number;
+}
+
+export interface Skills {
+  woodMult: number;
+  swing: number;
+  petSlot: number;
+  autoCrit: number;
+  startStrength: number;
+}
+
+export interface GameState {
+  wood: number;
+  malachite: number;
+  prestigeCrystals: number;
+  lifetimeWood: number;
+  runWood: number;
+  strength: number;
+  swingLevel: number;
+  critChanceLevel: number;
+  critPowerLevel: number;
+  workers: number;
+  axeTier: number;
+  pets: Pet[];
+  equipped: string[];
+  skills: Skills;
+  bossesBeaten: [number, number, number];
+  heroX: number;
+  heroZ: number;
+  heroRot: number;
+}
+
+export interface KeyValueStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}

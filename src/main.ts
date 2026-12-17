@@ -1,0 +1,610 @@
+import {
+  AXE_TIERS,
+  BOSSES,
+  BOSS_DURATION,
+  OFFLINE_CAP_SECONDS,
+  bossDamage,
+  chopsPerSecond,
+  critChanceOf,
+  playerDps,
+  woodGained,
+} from './game/balance';
+import { formatDuration, formatNumber } from './game/format';
+import { hatchPet, RARITY_LABEL, SPECIES_LABEL, tryEquip, tryUnequip } from './game/pets';
+import { passiveWoodPerSecond } from './game/offline';
+import { buySkill, rebirth } from './game/prestige';
+import { loadGame, saveGame } from './game/save';
+import {
+  grantCores,
+  grantWood,
+  tryBuyCritChance,
+  tryBuyCritPower,
+  tryBuyStrength,
+  tryBuySwing,
+  tryBuyWorker,
+  tryEvolveAxe,
+} from './game/state';
+import type { GameState, Pet, SheetId, SkillId } from './game/types';
+
+declare global {
+  interface Window {
+    __TIMBER__?: {
+      getState: () => GameState;
+      petCount: () => number;
+    chopCount: () => number;
+    pos: () => { x: number; z: number; rot: number };
+  };
+}
+}
+import { World, type TreeSnapshot } from './render/world';
+import { renderSheet, sheetTitle } from './ui/sheets';
+
+const canvas = document.querySelector('#view') as HTMLCanvasElement;
+const stick = document.querySelector('#stick') as HTMLDivElement;
+const knob = document.querySelector('#stick-knob') as HTMLDivElement;
+const chopBtn = document.querySelector('#chop') as HTMLButtonElement;
+const dock = document.querySelector('#dock') as HTMLElement;
+const sheetEl = document.querySelector('#sheet') as HTMLElement;
+const sheetBody = document.querySelector('#sheet-body') as HTMLElement;
+const sheetTitleEl = document.querySelector('#sheet-title') as HTMLElement;
+const hint = document.querySelector('#hint') as HTMLElement;
+const banner = document.querySelector('#banner') as HTMLElement;
+const toastEl = document.querySelector('#toast') as HTMLElement;
+const targetEl = document.querySelector('#target') as HTMLElement;
+const bossUi = document.querySelector('#boss-ui') as HTMLElement;
+
+const loaded = loadGame(localStorage);
+const state: GameState = loaded.state;
+const world = new World(canvas, { x: state.heroX, z: state.heroZ, rot: state.heroRot });
+world.syncAxe(state.axeTier);
+world.syncPets(state.pets, state.equipped);
+world.syncWorkers(state.workers);
+
+let boost = false;
+let chopPointer: number | null = null;
+let joyPointer: number | null = null;
+let joyX = 0;
+let joyY = 0;
+let originX = 0;
+let originY = 0;
+const keys = new Set<string>();
+let sheet: SheetId | null = null;
+let suppressPad: SheetId | null = null;
+let swingCd = 0;
+let saveAcc = 0;
+let sheetAcc = 0;
+let workerFloat = 0;
+let chops = 0;
+let toastTimer = 0;
+let bannerTimer = 0;
+let fightExit = 0;
+
+interface Fight {
+  index: number;
+  hp: number;
+  max: number;
+  time: number;
+  cd: number;
+  burst: number;
+  resolved: boolean;
+}
+
+let fight: Fight | null = null;
+
+let audioCtx: AudioContext | null = null;
+
+function blip(crit: boolean): void {
+  try {
+    const Ctx = window.AudioContext;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === 'suspended') void audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'triangle';
+    const now = audioCtx.currentTime;
+    osc.frequency.setValueAtTime(crit ? 250 : 146, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.09);
+    gain.gain.setValueAtTime(0.045, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  } catch {
+    /* sound is a bonus, never a blocker */
+  }
+}
+
+function toast(text: string): void {
+  toastEl.hidden = false;
+  toastEl.textContent = text;
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toastEl.hidden = true;
+  }, 2400);
+}
+
+function showHatch(pet: Pet): void {
+  banner.hidden = false;
+  banner.className = pet.rarity;
+  banner.innerHTML = `<em>${RARITY_LABEL[pet.rarity]}</em><strong>${SPECIES_LABEL[pet.species]}</strong><p>Wood ×${pet.woodMult.toFixed(2)} · Power ×${pet.damageMult.toFixed(2)}${pet.critAdd ? ` · Crit +${Math.round(pet.critAdd * 100)}%` : ''}</p>`;
+  window.clearTimeout(bannerTimer);
+  bannerTimer = window.setTimeout(() => {
+    banner.hidden = true;
+  }, 2400);
+}
+
+function setText(sel: string, value: string): void {
+  const el = document.querySelector(sel);
+  if (el && el.textContent !== value) el.textContent = value;
+}
+
+function persist(): void {
+  const pos = world.forestPosition();
+  state.heroX = pos.x;
+  state.heroZ = pos.z;
+  state.heroRot = pos.rot;
+  saveGame(localStorage, state);
+}
+
+function syncDock(): void {
+  document.querySelectorAll<HTMLButtonElement>('#dock button').forEach((btn) => {
+    btn.setAttribute('aria-pressed', btn.dataset.tab === sheet ? 'true' : 'false');
+  });
+}
+
+function paintSheet(): void {
+  if (!sheet) return;
+  const top = sheetBody.scrollTop;
+  sheetTitleEl.textContent = sheetTitle(sheet);
+  sheetBody.innerHTML = renderSheet(sheet, state);
+  sheetBody.scrollTop = top;
+}
+
+function openSheet(id: SheetId): void {
+  if (fight) return;
+  sheet = id;
+  sheetEl.classList.add('open');
+  sheetEl.setAttribute('aria-hidden', 'false');
+  paintSheet();
+  syncDock();
+}
+
+function closeSheet(): void {
+  if (sheet && world.nearbyPad() === sheet) suppressPad = sheet;
+  sheet = null;
+  sheetEl.classList.remove('open');
+  sheetEl.setAttribute('aria-hidden', 'true');
+  syncDock();
+}
+
+function hideHint(): void {
+  hint.hidden = true;
+}
+
+function spawnFloater(pos: { x: number; y: number; z: number }, text: string, crit: boolean): void {
+  const layer = document.querySelector('#floaters') as HTMLElement;
+  const el = document.createElement('div');
+  el.className = crit ? 'floater crit' : 'floater';
+  el.textContent = text;
+  layer.appendChild(el);
+  floaters.push({ el, x: pos.x, y: pos.y, z: pos.z, age: 0, life: crit ? 1.45 : 1.25 });
+  while (floaters.length > 12) floaters.shift()?.el.remove();
+}
+
+interface Floater {
+  el: HTMLDivElement;
+  x: number;
+  y: number;
+  z: number;
+  age: number;
+  life: number;
+}
+const floaters: Floater[] = [];
+
+function updateFloaters(dt: number): void {
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  for (let i = floaters.length - 1; i >= 0; i--) {
+    const floater = floaters[i];
+    floater.age += dt;
+    const p = world.project(floater.x, floater.y + floater.age * 0.9, floater.z, w, h);
+    floater.el.style.left = `${p.x}px`;
+    floater.el.style.top = `${p.y}px`;
+    floater.el.style.opacity = String(Math.max(0, 1 - floater.age / floater.life));
+    if (floater.age >= floater.life) {
+      floater.el.remove();
+      floaters.splice(i, 1);
+    }
+  }
+}
+
+function chop(tree: TreeSnapshot): void {
+  const crit = Math.random() < critChanceOf(state, boost);
+  const wood = woodGained(state, tree.yield, crit);
+  const damage = bossDamage(state, crit);
+  const result = world.damageTree(tree.id, damage);
+  if (result === 'none') return;
+  grantWood(state, wood);
+  world.triggerHeroSwing();
+  world.burst(tree.x, tree.kind === 'immortal' ? 1.8 : 1.15, tree.z, tree.kind);
+  const focus = world.focusOf(tree.id);
+  spawnFloater(
+    { x: focus.x, y: focus.y, z: focus.z },
+    crit ? `CRIT! +${formatNumber(wood)}` : `+${formatNumber(wood)}`,
+    crit,
+  );
+  if (crit) world.addShake(0.4);
+  blip(crit);
+  chops += 1;
+  if (result === 'felled') {
+    const bonus = woodGained(state, tree.yield, false) * 5;
+    grantWood(state, bonus);
+    spawnFloater({ x: tree.x, y: 2.6, z: tree.z }, `FELLED +${formatNumber(bonus)}`, true);
+  } else if (result === 'phase') {
+    const bonus = woodGained(state, tree.yield, false) * 4;
+    grantWood(state, bonus);
+    spawnFloater({ x: tree.x, y: 4.2, z: tree.z }, `BURST +${formatNumber(bonus)}`, true);
+    world.addShake(0.65);
+  }
+}
+
+function setFightMode(on: boolean): void {
+  dock.hidden = on;
+  chopBtn.hidden = on;
+  bossUi.hidden = !on;
+  document.querySelector('#app')?.classList.toggle('fighting', on);
+  if (on) closeSheet();
+}
+
+function startFight(index: number): void {
+  const boss = BOSSES[index];
+  if (!boss || fight) return;
+  fight = { index, hp: boss.hp, max: boss.hp, time: BOSS_DURATION, cd: 0, burst: 0, resolved: false };
+  fightExit = 0;
+  world.enterBoss(index);
+  setFightMode(true);
+  toast(`${boss.name} awakens`);
+}
+
+function finishFight(win: boolean): void {
+  if (!fight || fight.resolved) return;
+  fight.resolved = true;
+  const boss = BOSSES[fight.index];
+  if (win) {
+    const cores = boss.cores + Math.floor(Math.max(0, fight.time) / 5);
+    grantCores(state, cores);
+    state.bossesBeaten[fight.index] += 1;
+    world.fellBoss();
+    toast(`${boss.name} felled · +${cores} cores`);
+  } else {
+    toast('The forest holds. Sharpen your axe and try again.');
+  }
+  fightExit = 1.35;
+}
+
+function burstSkill(): void {
+  if (!fight || fight.resolved || fight.burst > 0) return;
+  fight.burst = 1.15;
+  let total = 0;
+  for (let i = 0; i < 4; i++) {
+    const crit = Math.random() < Math.min(0.85, critChanceOf(state, true));
+    total += bossDamage(state, crit);
+  }
+  fight.hp -= total;
+  world.bossReact();
+  world.addShake(0.7);
+  world.triggerHeroSwing();
+  blip(true);
+  spawnFloater(world.bossAnchor(), `BURST ${formatNumber(total)}`, true);
+  if (fight.hp <= 0) finishFight(true);
+}
+
+function retreat(): void {
+  if (!fight) return;
+  fight = null;
+  world.exitBoss();
+  setFightMode(false);
+  toast('You slip back into the grove.');
+}
+
+function updateFight(dt: number): void {
+  if (!fight) return;
+  if (fight.resolved) {
+    fightExit -= dt;
+    if (fightExit <= 0) {
+      fight = null;
+      world.exitBoss();
+      setFightMode(false);
+    }
+    return;
+  }
+  fight.time -= dt;
+  fight.burst = Math.max(0, fight.burst - dt);
+  const interval = 1 / chopsPerSecond(state, false);
+  fight.cd -= dt;
+  let guard = 0;
+  while (fight.cd <= 0 && fight.hp > 0 && guard < 5) {
+    fight.cd += interval;
+    guard += 1;
+    const crit = Math.random() < critChanceOf(state, false);
+    const damage = bossDamage(state, crit);
+    fight.hp -= damage;
+    world.triggerHeroSwing();
+    world.bossReact();
+    world.burst(0.2, 1.7, -1.2, 'oak');
+    spawnFloater(world.bossAnchor(), crit ? `CRIT! ${formatNumber(damage)}` : formatNumber(damage), crit);
+    if (crit) blip(true);
+  }
+  if (fight.hp <= 0) finishFight(true);
+  else if (fight.time <= 0) finishFight(false);
+}
+
+function updateBossHud(): void {
+  if (!fight) return;
+  setText('#boss-name', BOSSES[fight.index].name);
+  setText('#boss-time', `${Math.max(0, Math.ceil(fight.time))}s`);
+  const fill = document.querySelector('#boss-fill') as HTMLElement;
+  fill.style.transform = `scaleX(${Math.max(0, fight.hp / fight.max)})`;
+  const burstBtn = document.querySelector('#burst') as HTMLButtonElement;
+  burstBtn.disabled = fight.resolved || fight.burst > 0;
+}
+
+function updateTarget(): void {
+  if (fight) {
+    targetEl.hidden = true;
+    return;
+  }
+  const tree = world.closestTree();
+  if (!tree) {
+    targetEl.hidden = true;
+    return;
+  }
+  const focus = world.focusOf(tree.id);
+  const p = world.project(focus.x, focus.y + 0.45, focus.z, canvas.clientWidth, canvas.clientHeight);
+  targetEl.hidden = false;
+  targetEl.style.left = `${p.x}px`;
+  targetEl.style.top = `${p.y}px`;
+  setText('#target-name', tree.name);
+  const fill = document.querySelector('#target-fill') as HTMLElement;
+  fill.style.transform = `scaleX(${Math.max(0.04, tree.hp / tree.maxHp)})`;
+}
+
+function handle(act: string): void {
+  let note = '';
+  if (act === 'buy-strength') note = tryBuyStrength(state) ? 'Strength up' : 'Need more wood';
+  else if (act === 'buy-swing') note = tryBuySwing(state) ? 'Swing quicker' : 'Need more wood';
+  else if (act === 'buy-crit') note = tryBuyCritChance(state) ? 'Crit chance up' : 'Need more wood';
+  else if (act === 'buy-power') note = tryBuyCritPower(state) ? 'Crits hit harder' : 'Need more wood';
+  else if (act === 'buy-worker') {
+    if (tryBuyWorker(state)) {
+      world.syncWorkers(state.workers);
+      note = 'Worker hired';
+    } else note = 'Need more wood';
+  } else if (act === 'buy-axe') {
+    const evolved = tryEvolveAxe(state);
+    if (evolved.ok) {
+      world.syncAxe(state.axeTier);
+      note = `${AXE_TIERS[state.axeTier].name} axe awakened`;
+    } else note = evolved.reason === 'cores' ? 'Need Malachite Cores' : 'Astral is the pinnacle';
+  } else if (act === 'egg-wood' || act === 'egg-crystal') {
+    const pet = hatchPet(state, act === 'egg-wood' ? 'wood' : 'crystal', Math.random);
+    if (!pet) note = act === 'egg-wood' ? 'Need more wood' : 'Need Malachite Cores';
+    else {
+      world.syncPets(state.pets, state.equipped);
+      showHatch(pet);
+      note = `${SPECIES_LABEL[pet.species]} hatched`;
+    }
+  } else if (act.startsWith('equip:')) {
+    const id = act.slice(6);
+    note = tryEquip(state, id) ? 'Pet equipped' : 'Pet slots are full';
+    world.syncPets(state.pets, state.equipped);
+  } else if (act.startsWith('unequip:')) {
+    tryUnequip(state, act.slice(8));
+    world.syncPets(state.pets, state.equipped);
+    note = 'Pet rests';
+  } else if (act.startsWith('fight-')) {
+    startFight(Number(act.slice(6)));
+    return;
+  } else if (act.startsWith('skill-')) {
+    const id = act.slice(6) as SkillId;
+    note = buySkill(state, id) ? 'Perk learned' : 'Need prestige crystals';
+  } else if (act === 'prestige') {
+    const result = rebirth(state);
+    note = result.ok ? `Reborn · +${result.gained} crystals` : 'Reach 50K run wood first';
+  }
+  if (note) toast(note);
+  paintSheet();
+}
+
+function readStick(): { x: number; y: number } {
+  if (joyPointer != null) return { x: joyX, y: joyY };
+  let x = 0;
+  let y = 0;
+  if (keys.has('arrowleft') || keys.has('a')) x -= 1;
+  if (keys.has('arrowright') || keys.has('d')) x += 1;
+  if (keys.has('arrowup') || keys.has('w')) y += 1;
+  if (keys.has('arrowdown') || keys.has('s')) y -= 1;
+  return { x, y };
+}
+
+canvas.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0 || fight) return;
+  joyPointer = event.pointerId;
+  originX = event.clientX;
+  originY = event.clientY;
+  joyX = 0;
+  joyY = 0;
+  stick.hidden = false;
+  stick.style.left = `${originX}px`;
+  stick.style.top = `${originY}px`;
+  knob.style.transform = 'translate(0px, 0px)';
+  canvas.setPointerCapture(event.pointerId);
+});
+
+canvas.addEventListener('pointermove', (event) => {
+  if (event.pointerId !== joyPointer) return;
+  const radius = 48;
+  let dx = event.clientX - originX;
+  let dy = event.clientY - originY;
+  const mag = Math.hypot(dx, dy) || 1;
+  if (mag > radius) {
+    dx = (dx / mag) * radius;
+    dy = (dy / mag) * radius;
+  }
+  joyX = dx / radius;
+  joyY = -dy / radius;
+  knob.style.transform = `translate(${dx}px, ${dy}px)`;
+});
+
+function endJoy(event: PointerEvent): void {
+  if (event.pointerId !== joyPointer) return;
+  joyPointer = null;
+  joyX = 0;
+  joyY = 0;
+  stick.hidden = true;
+}
+canvas.addEventListener('pointerup', endJoy);
+canvas.addEventListener('pointercancel', endJoy);
+canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+
+chopBtn.addEventListener('pointerdown', (event) => {
+  event.preventDefault();
+  chopPointer = event.pointerId;
+  boost = true;
+  swingCd = 0;
+  chopBtn.classList.add('hot');
+});
+const endChop = (event: PointerEvent) => {
+  if (event.pointerId !== chopPointer) return;
+  chopPointer = null;
+  boost = false;
+  chopBtn.classList.remove('hot');
+};
+chopBtn.addEventListener('pointerup', endChop);
+chopBtn.addEventListener('pointercancel', endChop);
+
+document.querySelectorAll<HTMLButtonElement>('#dock button').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (fight) return;
+    const tab = btn.dataset.tab as SheetId;
+    if (sheet === tab) closeSheet();
+    else openSheet(tab);
+  });
+});
+document.querySelector('#sheet-close')?.addEventListener('click', () => closeSheet());
+sheetBody.addEventListener('click', (event) => {
+  const target = (event.target as HTMLElement).closest<HTMLElement>('[data-act]');
+  if (!target) return;
+  const control = target.closest('button');
+  if (control instanceof HTMLButtonElement && control.disabled) return;
+  const act = target.dataset.act;
+  if (act) handle(act);
+});
+document.querySelector('#burst')?.addEventListener('click', () => burstSkill());
+document.querySelector('#retreat')?.addEventListener('click', () => retreat());
+banner.addEventListener('click', () => {
+  banner.hidden = true;
+});
+
+window.addEventListener('keydown', (event) => {
+  keys.add(event.key.toLowerCase());
+  if (event.key === ' ') {
+    event.preventDefault();
+    boost = true;
+    swingCd = 0;
+    chopBtn.classList.add('hot');
+  }
+  if (event.key === 'Escape') closeSheet();
+  if (event.key === 'Enter' && fight) burstSkill();
+});
+window.addEventListener('keyup', (event) => {
+  keys.delete(event.key.toLowerCase());
+  if (event.key === ' ') {
+    boost = false;
+    chopBtn.classList.remove('hot');
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) persist();
+});
+window.addEventListener('pagehide', () => persist());
+
+if (loaded.found && loaded.offlineWood > 0) {
+  const capped = loaded.elapsed >= OFFLINE_CAP_SECONDS - 1;
+  toast(
+    `Workers banked ${formatNumber(loaded.offlineWood)} wood over ${formatDuration(Math.min(loaded.elapsed, OFFLINE_CAP_SECONDS))}${capped ? ' (8h cap)' : ''}.`,
+  );
+}
+
+window.__TIMBER__ = {
+  getState: () => state,
+  petCount: () => world.petCount(),
+  chopCount: () => chops,
+  pos: () => world.forestPosition(),
+};
+
+let last = performance.now();
+function frame(now: number): void {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+
+  if (!fight) {
+    const stickVec = readStick();
+    const moved = world.moveHero(dt, stickVec.x, stickVec.y);
+    if (moved) hideHint();
+    const tree = world.closestTree();
+    if (tree) {
+      const interval = 1 / chopsPerSecond(state, boost);
+      swingCd -= dt;
+      let guard = 0;
+      while (swingCd <= 0 && guard < 6) {
+        swingCd += interval;
+        guard += 1;
+        chop(tree);
+      }
+    } else if (swingCd > 0) {
+      swingCd = 0;
+    }
+    grantWood(state, passiveWoodPerSecond(state) * dt);
+    workerFloat += dt;
+    if (state.workers > 0 && workerFloat >= 1.6) {
+      workerFloat = 0;
+      const anchor = world.workerAnchor();
+      if (anchor) spawnFloater(anchor, `+${formatNumber(passiveWoodPerSecond(state) * 1.6)}`, false);
+    }
+    const pad = world.nearbyPad();
+    if (pad && !sheet && suppressPad !== pad) openSheet(pad);
+    if (!pad) suppressPad = null;
+  } else {
+    updateFight(dt);
+    updateBossHud();
+  }
+
+  world.update(dt);
+  world.render();
+  setText('#hud-wood', formatNumber(state.wood));
+  setText('#hud-core', formatNumber(state.malachite));
+  setText('#hud-crystal', formatNumber(state.prestigeCrystals));
+  setText('#hud-power', formatNumber(playerDps(state, 1)));
+  updateFloaters(dt);
+  updateTarget();
+
+  if (sheet) {
+    sheetAcc += dt;
+    if (sheetAcc > 0.5) {
+      sheetAcc = 0;
+      paintSheet();
+    }
+  }
+  saveAcc += dt;
+  if (saveAcc > 4) {
+    saveAcc = 0;
+    persist();
+  }
+  requestAnimationFrame(frame);
+}
+
+window.setTimeout(() => hideHint(), 7000);
+requestAnimationFrame(frame);

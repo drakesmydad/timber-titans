@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#1c3d28" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="description" content="Timber Titans — a stylized low-poly lumberjack tycoon." />
+    <title>Timber Titans</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f6b45'/%3E%3Cpath d='M16 4 22 14 16 28 10 14Z' fill='%23ffb15a'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="view"></canvas>
+      <div id="vignette"></div>
+      <div id="floaters"></div>
+      <div id="target" hidden>
+        <div id="target-name"></div>
+        <div class="hp"><div id="target-fill"></div></div>
+      </div>
+      <h1 class="sr">Timber Titans</h1>
+      <header id="hud">
+        <div class="pill" id="pill-wood">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12" rx="8.2" ry="8.2" fill="#ffb15a"/><ellipse cx="12" cy="12" rx="4.6" ry="4.6" fill="none" stroke="#8a4b22" stroke-width="1.6"/><circle cx="12" cy="12" r="1.3" fill="#8a4b22"/></svg>
+          <span id="hud-wood">0</span>
+        </div>
+        <div class="pill">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2 19.5 8.6 12 21.8 4.5 8.6Z" fill="#3ee0a2"/><path d="M4.5 8.6h15L16.2 4.2H7.8Z" fill="#d8fff0"/></svg>
+          <span id="hud-core">0</span>
+        </div>
+        <div class="pill">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.5 15.2 9 12 22.5 8.8 9Z" fill="#d7b4ff"/><path d="M12 1.5 19 8.2 15.2 9Z" fill="#f6ecff"/><path d="M12 1.5 5 8.2 8.8 9Z" fill="#b388ff"/></svg>
+          <span id="hud-crystal">0</span>
+        </div>
+        <div class="pill">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 1.4 4.8 14h6.1L9.2 22.6 19.4 9.2h-6.2L15.2 1.4Z" fill="#ffd84a"/></svg>
+          <span id="hud-power">0</span>
+        </div>
+      </header>
+      <p id="hint">Drag anywhere to run. Walk into a tree to chop.</p>
+      <div id="stick" hidden><div id="stick-knob"></div></div>
+      <button id="chop" type="button" aria-label="Chop">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.2 2.4c3.2 1.6 5 4.8 3.4 8.2l-4.6-1.8Z" fill="#ffe1a8"/><path d="M13.2 8.6 5.2 19.8" stroke="#6b3a16" stroke-width="2.5" stroke-linecap="round"/></svg>
+        <span>Chop</span>
+      </button>
+      <nav id="dock">
+        <button type="button" data-tab="upgrades" aria-label="Upgrades">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M6.5 11.5 12 5.2l5.5 6.3" fill="none" stroke="#ffb15a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 20.5h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+          <span>Upgrades</span>
+        </button>
+        <button type="button" data-tab="pets" aria-label="Pets">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c-3.6 0-6.2 6.2-6.2 10.2a6.2 6.2 0 0 0 12.4 0C18.2 9.2 15.6 3 12 3Z" fill="#ffe7f2" stroke="currentColor" stroke-width="1.5"/></svg>
+          <span>Pets</span>
+        </button>
+        <button type="button" data-tab="boss" aria-label="Boss">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.2 14.2V9.2a7.8 7.8 0 0 1 15.6 0v5" fill="#ff8d8d"/><path d="M3 14.2h18V18.4H3Z" fill="#ffd5d8"/></svg>
+          <span>Boss</span>
+        </button>
+        <button type="button" data-tab="prestige" aria-label="Prestige">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.2a7.8 7.8 0 1 1-6.2 3.1" fill="none" stroke="#d2b0ff" stroke-width="2.2" stroke-linecap="round"/><path d="m12 9 1 2.2 2.4.3-1.8 1.6.5 2.4L12 14.2 10 15.5l.5-2.4-1.8-1.6 2.4-.3Z" fill="currentColor"/></svg>
+          <span>Prestige</span>
+        </button>
+      </nav>
+      <section id="sheet" aria-hidden="true">
+        <div class="card">
+          <div class="grabber"></div>
+          <header class="sheet-head">
+            <h2 id="sheet-title">Upgrades</h2>
+            <button id="sheet-close" type="button" aria-label="Close">✕</button>
+          </header>
+          <div id="sheet-body"></div>
+        </div>
+      </section>
+      <section id="boss-ui" hidden>
+        <div class="boss-top">
+          <strong id="boss-name">Moss Guardian</strong>
+          <span id="boss-time">30s</span>
+        </div>
+        <div class="boss-hp"><div id="boss-fill"></div></div>
+        <div class="boss-actions">
+          <button id="burst" type="button">Burst</button>
+          <button id="retreat" type="button">Retreat</button>
+        </div>
+      </section>
+      <div id="banner" hidden></div>
+      <div id="toast" hidden></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
