@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { TREE_STATS } from '../game/balance';
 import { MOVE_SPEED } from '../game/joystick';
+import { formatNumber } from '../game/format';
+import { ROOM_HALF, ROOM_LENGTH, ROOMS, gateZ, roomCenterZ, roomIndexAt } from '../game/map';
 import type { Pet, SheetId, TreeKind } from '../game/types';
 import {
   CHIP_COLORS,
@@ -23,34 +25,17 @@ const LOOK_AHEAD = 1.35;
 const LOOK_Y = 1.15;
 
 const LAYOUT: { kind: TreeKind; x: number; z: number; scale: number }[] = [
-  { kind: 'immortal', x: 0, z: -3.5, scale: 1.12 },
-  { kind: 'pine', x: -3.3, z: 7.6, scale: 1 },
-  { kind: 'pine', x: 3.5, z: 8.1, scale: 0.95 },
-  { kind: 'pine', x: 6.4, z: 5.5, scale: 1.08 },
-  { kind: 'pine', x: 5.2, z: 10.6, scale: 0.9 },
-  { kind: 'pine', x: 0.8, z: 11.6, scale: 1.05 },
-  { kind: 'pine', x: -2.6, z: 11.2, scale: 0.92 },
-  { kind: 'pine', x: 8.8, z: 8.6, scale: 1.12 },
-  { kind: 'oak', x: -7.6, z: 3.4, scale: 1.1 },
-  { kind: 'oak', x: -10.4, z: 5.6, scale: 1.2 },
-  { kind: 'oak', x: -8.8, z: 0.4, scale: 1 },
-  { kind: 'oak', x: -11.6, z: 1.8, scale: 1.25 },
-  { kind: 'oak', x: -6.4, z: 7.4, scale: 0.95 },
-  { kind: 'birch', x: 8.4, z: -1.6, scale: 1 },
-  { kind: 'birch', x: 11.2, z: -3.8, scale: 1.08 },
-  { kind: 'birch', x: 7.2, z: -5.4, scale: 0.96 },
-  { kind: 'birch', x: 11.8, z: -7.2, scale: 1.12 },
-  { kind: 'birch', x: 9.4, z: -8.8, scale: 1 },
-  { kind: 'crystal', x: -7.8, z: -5.6, scale: 1 },
-  { kind: 'crystal', x: -10.6, z: -7.8, scale: 1.1 },
-  { kind: 'crystal', x: -6.2, z: -9, scale: 0.94 },
-  { kind: 'crystal', x: -11.4, z: -4.4, scale: 1.05 },
+  { kind: 'immortal', x: 4.2, z: -1.2, scale: 1.12 },
 ];
 
 const TRUNK_RADIUS: Record<TreeKind, number> = {
   pine: 0.72,
   oak: 0.98,
   birch: 0.62,
+  redwood: 0.9,
+  frost: 0.7,
+  ember: 0.78,
+  astral: 0.74,
   crystal: 0.72,
   immortal: 1.55,
 };
@@ -98,6 +83,9 @@ interface TreeActor {
   group: THREE.Group;
   spin: THREE.Object3D[];
   pulse: THREE.MeshStandardMaterial[];
+  roomGroup: THREE.Object3D | null;
+  respawnTime: number;
+  roomIndex: number | null;
 }
 
 interface WorkerActor {
@@ -187,17 +175,17 @@ function islandGeometry(radius = 20, segments = 40, rings = 7): THREE.BufferGeom
 
 function makeLabel(text: string, tint: string): THREE.Mesh {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 96;
+  canvas.width = 512;
+  canvas.height = 128;
   const ctx = canvas.getContext('2d');
   const material = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false });
   if (ctx) {
-    ctx.clearRect(0, 0, 256, 96);
+    ctx.clearRect(0, 0, 512, 128);
     const x = 8;
-    const y = 16;
-    const w = 240;
-    const h = 64;
-    const r = 28;
+    const y = 20;
+    const w = 496;
+    const h = 88;
+    const r = 36;
     ctx.beginPath();
     ctx.moveTo(x + r, y);
     ctx.arcTo(x + w, y, x + w, y + h, r);
@@ -207,19 +195,20 @@ function makeLabel(text: string, tint: string): THREE.Mesh {
     ctx.closePath();
     ctx.fillStyle = 'rgba(14, 20, 30, 0.8)';
     ctx.fill();
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 8;
     ctx.strokeStyle = tint;
     ctx.stroke();
-    ctx.font = '700 36px Trebuchet MS, sans-serif';
+    const size = text.length > 20 ? 36 : 48;
+    ctx.font = `700 ${size}px Trebuchet MS, sans-serif`;
     ctx.fillStyle = '#fff8ee';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, 128, 48);
+    ctx.fillText(text, 256, 64);
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     material.map = tex;
   }
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.85, 0.7), material);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.85), material);
   return mesh;
 }
 
@@ -233,7 +222,10 @@ export class World {
   private readonly sky: THREE.Mesh;
   private readonly hemi: THREE.HemisphereLight;
   private readonly sun: THREE.DirectionalLight;
-  private readonly forestFog = new THREE.Fog(0xc7e6f8, 24, 70);
+  private readonly forestFog = new THREE.Fog(0xc7e6f8, 28, 110);
+  private readonly gates: { index: number; z: number; blocked: boolean; barrier: THREE.Mesh }[] = [];
+  private unlockedNorth = roomCenterZ(0) - ROOM_HALF + 1.2;
+  private workerRoom = -1;
   private readonly hero: Rig;
   private readonly heroSwing: SwingState = { t: 0 };
   private readonly heroPhase = { v: 0 };
@@ -339,6 +331,8 @@ export class World {
     this.buildIsland();
     this.buildDressing();
     this.buildTrees();
+    this.buildNorthRoad();
+    this.buildRooms();
 
     this.hero = createLumberjack();
     applyAxeTier(this.hero, 0);
@@ -555,19 +549,6 @@ export class World {
       this.forest.add(group);
     }
 
-    const groveLabels: [string, number, number, string][] = [
-      ['PINES', 4.6, 9.4, '#7dce6a'],
-      ['OAKS', -9.2, 3.6, '#8d6a45'],
-      ['BIRCH', 9.6, -5.2, '#f5c542'],
-      ['CRYSTAL', -9, -6.8, '#67e8f9'],
-    ];
-    for (const [text, x, z, tint] of groveLabels) {
-      const label = makeLabel(text, tint);
-      label.position.set(x, 2.15, z);
-      this.billboards.push(label);
-      this.forest.add(label);
-    }
-
     const cloudMat = surface(0xfffaf7, { rough: 1, metal: 0 });
     for (let i = 0; i < 6; i++) {
       const cloud = new THREE.Group();
@@ -616,8 +597,139 @@ export class World {
         group: model.group,
         spin: model.spin,
         pulse: model.pulse,
+        roomGroup: null,
+        respawnTime: stats.respawn,
+        roomIndex: null,
       });
     });
+  }
+
+  private buildNorthRoad(): void {
+    const stone = surface(0x9aa4af, { rough: 0.9, metal: 0.04 });
+    const rail = surface(0x6b442c, { rough: 0.88 });
+    for (let z = -8; z >= gateZ(0) + 1; z -= 1.3) {
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.08, 1.05), stone);
+      slab.position.set(0, 0.05, z);
+      slab.receiveShadow = true;
+      this.forest.add(slab);
+    }
+    for (const side of [-1, 1]) {
+      for (let z = -8; z >= gateZ(0); z -= 2.2) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.7, 0.14), rail);
+        post.position.set(side * 2.3, 0.35, z);
+        post.castShadow = true;
+        this.forest.add(post);
+      }
+    }
+  }
+
+  private buildRooms(): void {
+    const spots = [
+      [-5.2, -3.2],
+      [5.2, -2.4],
+      [-4.5, 3.6],
+      [4.8, 4.2],
+      [-6.1, 0.2],
+      [6.1, -0.4],
+    ];
+    for (const room of ROOMS) {
+      const group = new THREE.Group();
+      const cz = roomCenterZ(room.index);
+      group.position.set(0, 0, cz);
+      const ground = new THREE.Mesh(
+        new THREE.BoxGeometry(16.4, 0.45, ROOM_LENGTH),
+        surface(room.ground, { rough: 0.92 }),
+      );
+      ground.position.y = -0.18;
+      ground.receiveShadow = true;
+      group.add(ground);
+      const wallMat = surface(room.ground, { rough: 0.95 });
+      for (const side of [-1, 1]) {
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.5, ROOM_LENGTH), wallMat);
+        wall.position.set(side * 8.1, 0.7, 0);
+        wall.castShadow = true;
+        group.add(wall);
+      }
+      if (room.index === ROOMS.length - 1) {
+        const north = new THREE.Mesh(new THREE.BoxGeometry(16.4, 1.5, 0.6), wallMat);
+        north.position.set(0, 0.7, -ROOM_HALF + 0.3);
+        group.add(north);
+      } else {
+        for (const side of [-1, 1]) {
+          const north = new THREE.Mesh(new THREE.BoxGeometry(6.2, 1.5, 0.6), wallMat);
+          north.position.set(side * 5.1, 0.7, -ROOM_HALF + 0.3);
+          group.add(north);
+        }
+      }
+      const stone = surface(0xb7c0c8, { rough: 0.85 });
+      for (let i = -3; i <= 3; i++) {
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.06, 0.9), stone);
+        slab.position.set(0, 0.06, i * 3.2);
+        slab.receiveShadow = true;
+        group.add(slab);
+      }
+      const accent = Number.parseInt(room.accent.slice(1), 16);
+      const glow = surface(accent, { emissive: accent, ei: room.stagePortal ? 0.95 : 0.7, rough: 0.35 });
+      const pillarH = room.stagePortal ? 3.3 : 2.4;
+      for (const side of [-1, 1]) {
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, pillarH, 6), glow);
+        pillar.position.set(side * 1.7, pillarH / 2, ROOM_HALF - 0.2);
+        pillar.castShadow = true;
+        group.add(pillar);
+      }
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.28, 0.28), glow);
+      beam.position.set(0, pillarH - 0.15, ROOM_HALF - 0.2);
+      group.add(beam);
+      if (room.stagePortal) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(1.7, 0.08, 6, 18), glow);
+        ring.position.set(0, 1.7, ROOM_HALF - 0.2);
+        group.add(ring);
+      }
+      const costLabel = room.cost <= 0 ? 'Free' : formatNumber(room.cost);
+      const badge = makeLabel(`${room.name}  ${costLabel}`, room.accent);
+      badge.position.set(0, pillarH + 0.55, ROOM_HALF - 0.2);
+      group.add(badge);
+      this.billboards.push(badge);
+      const barrier = new THREE.Mesh(
+        new THREE.BoxGeometry(3.1, 2.3, 0.35),
+        surface(0x1c2430, { emissive: accent, ei: 0.35, rough: 0.5 }),
+      );
+      barrier.position.set(0, 1.15, ROOM_HALF - 0.2);
+      barrier.visible = room.index > 0;
+      group.add(barrier);
+      this.gates.push({ index: room.index, z: cz + ROOM_HALF - 0.2, blocked: room.index > 0, barrier });
+      for (const [lx, lz] of spots) {
+        const model = createTree(room.kind);
+        model.group.position.set(lx, 0, lz);
+        model.group.scale.setScalar(room.scale);
+        group.add(model.group);
+        this.trees.push({
+          id: `room-${room.index}-${lx}-${lz}`,
+          kind: room.kind,
+          x: lx,
+          z: cz + lz,
+          radius: TRUNK_RADIUS[room.kind] * room.scale,
+          yield: room.yield,
+          hp: room.hp,
+          maxHp: room.hp,
+          immortal: false,
+          alive: true,
+          respawnIn: 0,
+          fell: 0,
+          wobble: 0,
+          grow: 0,
+          baseScale: room.scale,
+          group: model.group,
+          spin: model.spin,
+          pulse: model.pulse,
+          roomGroup: group,
+          respawnTime: 6.5,
+          roomIndex: room.index,
+        });
+      }
+      group.visible = room.index <= 2;
+      this.forest.add(group);
+    }
   }
 
   private buildArena(): void {
@@ -715,11 +827,21 @@ export class World {
         hero.position.z = tree.z + (dz / dist) * min;
       }
     }
-    const limit = 16.3;
-    const dist = Math.hypot(hero.position.x, hero.position.z);
-    if (dist > limit) {
-      hero.position.x *= limit / dist;
-      hero.position.z *= limit / dist;
+    if (hero.position.z > -9) {
+      const dist = Math.hypot(hero.position.x, hero.position.z);
+      if (dist > 16.3) {
+        hero.position.x *= 16.3 / dist;
+        hero.position.z *= 16.3 / dist;
+      }
+    } else {
+      hero.position.x = Math.max(-7.2, Math.min(7.2, hero.position.x));
+      if (hero.position.z < this.unlockedNorth) hero.position.z = this.unlockedNorth;
+    }
+    for (const gate of this.gates) {
+      if (!gate.blocked) continue;
+      if (Math.abs(hero.position.z - gate.z) < 1.15 && Math.abs(hero.position.x) < 2.5) {
+        hero.position.z = gate.z + 1.15;
+      }
     }
   }
 
@@ -729,7 +851,7 @@ export class World {
     let best: TreeActor | null = null;
     let bestDist = Infinity;
     for (const tree of this.trees) {
-      if (!tree.alive) continue;
+      if (!tree.alive || (tree.roomGroup && !tree.roomGroup.visible)) continue;
       const dist = Math.hypot(hx - tree.x, hz - tree.z);
       const range = 2.45 + tree.radius * 0.95;
       if (dist <= range && dist < bestDist) {
@@ -767,7 +889,7 @@ export class World {
       tree.hp = 0;
       tree.alive = false;
       tree.fell = 0.001;
-      tree.respawnIn = TREE_STATS[tree.kind].respawn;
+      tree.respawnIn = tree.respawnTime;
       return 'felled';
     }
     return 'hit';
@@ -837,21 +959,26 @@ export class World {
     }
   }
 
-  syncWorkers(count: number): void {
+  syncWorkers(count: number, roomIndex = 0): void {
     const visual = Math.min(Math.max(0, count), 6);
-    if (visual === this.workers.length) return;
+    if (visual === this.workers.length && roomIndex === this.workerRoom) return;
+    this.workerRoom = roomIndex;
     for (const worker of this.workers) worker.rig.group.removeFromParent();
     this.workers.length = 0;
-    const spots = this.trees.filter((tree) => tree.kind !== 'immortal');
+    const spots = this.trees.filter((tree) => tree.roomIndex === roomIndex);
+    const yard = spots.length ? spots : this.trees.filter((tree) => tree.kind !== 'immortal');
     const shirts = [0x2f6fed, 0xd3543c, 0x2e8b57, 0x7d5ba6, 0xc47b16, 0x168a8a];
     for (let i = 0; i < visual; i++) {
-      const spot = spots[i % spots.length];
+      const spot = yard[i % yard.length];
+      if (!spot) break;
       const rig = createLumberjack(shirts[i % shirts.length], 0.62);
-      rig.group.position.set(spot.x + 1.2, 0, spot.z + 0.4);
+      const parent = spot.roomGroup ?? this.forest;
+      const localZ = spot.roomGroup ? spot.z - roomCenterZ(roomIndex) : spot.z;
+      rig.group.position.set(spot.x + 1.2, 0, localZ + 0.4);
       const dx = spot.x - rig.group.position.x;
-      const dz = spot.z - rig.group.position.z;
+      const dz = (spot.roomGroup ? spot.z - roomCenterZ(roomIndex) : spot.z) - rig.group.position.z;
       rig.group.rotation.y = Math.atan2(-dx, -dz);
-      this.forest.add(rig.group);
+      parent.add(rig.group);
       this.workers.push({ rig, swing: { t: 0 }, phase: { v: i * 1.7 }, cool: 0.4 + i * 0.2 });
     }
   }
@@ -920,7 +1047,57 @@ export class World {
     };
   }
 
+  syncGates(unlocked: number): void {
+    const open = Math.max(0, Math.min(20, Math.floor(unlocked)));
+    this.unlockedNorth = roomCenterZ(open) - ROOM_HALF + 1.15;
+    for (const gate of this.gates) {
+      gate.blocked = gate.index > open;
+      gate.barrier.visible = gate.blocked;
+    }
+  }
+
+  nearbyLockedGate(): { index: number; z: number } | null {
+    const hero = this.hero.group.position;
+    let best: { index: number; z: number } | null = null;
+    let bestDist = 3.6;
+    for (const gate of this.gates) {
+      if (!gate.blocked) continue;
+      const dist = Math.hypot(hero.x, hero.z - gate.z);
+      if (dist < bestDist && Math.abs(hero.x) < 3.4) {
+        best = { index: gate.index, z: gate.z };
+        bestDist = dist;
+      }
+    }
+    return best;
+  }
+
+  currentRoom(): number | null {
+    return roomIndexAt(this.hero.group.position.z);
+  }
+
+  teleport(x: number, z: number, rot = 0): void {
+    this.velX = 0;
+    this.velZ = 0;
+    this.hero.group.position.set(x, 0, z);
+    this.hero.group.rotation.y = rot;
+    this.homeX = x;
+    this.homeZ = z;
+    this.homeRot = rot;
+    this.refreshRoomWindow();
+  }
+
+  private refreshRoomWindow(): void {
+    const here = roomIndexAt(this.hero.group.position.z);
+    const center = here == null ? 0 : here;
+    for (const gate of this.gates) {
+      const group = gate.barrier.parent;
+      if (!group) continue;
+      group.visible = Math.abs(gate.index - center) <= 2;
+    }
+  }
+
   update(dt: number): void {
+    this.refreshRoomWindow();
     this.time += dt;
     stepRig(this.hero, dt, this.moving, this.heroSwing, this.heroPhase);
     this.moving = false;
@@ -968,6 +1145,7 @@ export class World {
     }
 
     for (const tree of this.trees) {
+      if (tree.roomGroup && !tree.roomGroup.visible) continue;
       for (const piece of tree.spin) piece.rotation.y += dt * (tree.kind === 'immortal' ? 0.6 : 1.1);
       const pulse = 0.45 + Math.sin(this.time * 2 + tree.x) * 0.2;
       for (const material of tree.pulse) material.emissiveIntensity = pulse;

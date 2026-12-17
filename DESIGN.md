@@ -32,6 +32,24 @@ Equipped pets multiply. Pets past the slot cap are ignored. Default slots: 3. Ex
 
 HUD numbers use `K / M / B / T / Qa` (then Qi, Sx, Sp, Oc, No, Dc).
 
+## World map
+
+The north road leaves **Hub Plaza** (Immortal Tree, Forge, Egg Hatcher, Boss Portal, Prestige Shrine) and runs through 7 stages of 3 courtyard rooms, 21 rooms in all. A glowing arch stands at every entrance. Stage entrances use a taller portal. Locked arches physically block the path until you spend that room's wood cost. Rooms open only in order. `unlockedRoomIndex` is the highest open room: `0` is Stage 1 Room 1 and `20` is Stage 7 Room 3. Old `timber-titans.v1` saves load with that field at `0` and keep wood, cores, crystals, upgrades, axe tier, and pets.
+
+Within a stage, room 2 has 3.25× HP and 3× wood of room 1, and room 3 has 10× HP and 8.5× wood. Trees are a little taller each room. Every chop pays wood, a fell pays a bonus, then the tree regrows. Workers and offline catch-up use the yield of the highest unlocked room.
+
+The location pill under the HUD opens the World Map. From there you can teleport home or to any open room, and unlock the next gate if you can afford it. Rebirth closes every gate and returns you to Sapling Clearing, along with the usual wood and upgrade reset. Distant rooms are hidden; only the current room and two neighbors stay in the scene.
+
+| Stage | Rooms | Unlock costs |
+| --- | --- | --- |
+| 1 Pinewood Valley | Sapling Clearing, Timber Ridge, Elder Pines | Free, 150, 800 |
+| 2 Autumn Oakwoods | Amber Grove, Heartwood Glade, Sovereign Oaks | 3.5K, 14K, 55K |
+| 3 Golden Birch Highlands | Gilded Trail, Sunleaf Terrace, Crown Birches | 220K, 900K, 3.8M |
+| 4 Redstone Canyon | Canyon Floor, Crimson Spire, Titan Redwoods | 16M, 70M, 300M |
+| 5 Frostbark Tundra | Snowdrift Basin, Glacier Grove, Permafrost Pines | 1.4B, 6.5B, 30B |
+| 6 Magma Ashlands | Cinder Flats, Obsidian Woods, Inferno Trunks | 150B, 750B, 3.8T |
+| 7 Astral Sanctum | Starlight Gate, Nebula Canopy, Celestial Grove | 20T, 120T, 750T |
+
 ## Trees
 
 | Grove | Yield | HP | Notes |

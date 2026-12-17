@@ -2,8 +2,17 @@ export type Rarity = 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
 export type Species = 'slime' | 'golem' | 'fox' | 'owl' | 'drake';
 export type EggKind = 'wood' | 'crystal';
 export type SkillId = 'woodMult' | 'swing' | 'petSlot' | 'autoCrit' | 'startStrength';
-export type SheetId = 'upgrades' | 'pets' | 'boss' | 'prestige';
-export type TreeKind = 'pine' | 'oak' | 'birch' | 'crystal' | 'immortal';
+export type SheetId = 'upgrades' | 'pets' | 'boss' | 'prestige' | 'map';
+export type TreeKind =
+  | 'pine'
+  | 'oak'
+  | 'birch'
+  | 'redwood'
+  | 'frost'
+  | 'ember'
+  | 'astral'
+  | 'crystal'
+  | 'immortal';
 
 export interface Pet {
   id: string;
@@ -41,6 +50,8 @@ export interface GameState {
   heroX: number;
   heroZ: number;
   heroRot: number;
+  /** Highest open room. 0 is Stage 1 Room 1. 20 is Stage 7 Room 3. */
+  unlockedRoomIndex: number;
 }
 
 export interface KeyValueStore {

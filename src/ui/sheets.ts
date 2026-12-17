@@ -21,6 +21,7 @@ import {
   chopsPerSecond,
 } from '../game/balance';
 import { formatNumber } from '../game/format';
+import { ROOMS, STAGES, roomByIndex } from '../game/map';
 import { RARITY_LABEL, SPECIES_LABEL } from '../game/pets';
 import type { GameState, Rarity, SheetId, SkillId } from '../game/types';
 
@@ -54,6 +55,7 @@ export function sheetTitle(id: SheetId): string {
   if (id === 'upgrades') return 'Upgrades';
   if (id === 'pets') return 'Egg Hatcher';
   if (id === 'boss') return 'Boss Portal';
+  if (id === 'map') return 'World Map';
   return 'Prestige Shrine';
 }
 
@@ -61,6 +63,7 @@ export function renderSheet(id: SheetId, state: GameState): string {
   if (id === 'upgrades') return renderUpgrades(state);
   if (id === 'pets') return renderPets(state);
   if (id === 'boss') return renderBosses(state);
+  if (id === 'map') return renderMap(state);
   return renderPrestige(state);
 }
 
@@ -167,7 +170,7 @@ function renderPrestige(state: GameState): string {
     },
   ];
   return `<div class="callout">
-      <p>Rebirth resets <strong>wood</strong>, <strong>strength</strong>, <strong>swing</strong>, <strong>crit</strong>, and <strong>workers</strong>. You keep Malachite Cores, your axe tier, every hatched pet, prestige crystals, and skill ranks. The first run starts at strength 30; later runs start at ${rebirthStrength(state.skills)}.</p>
+      <p>Rebirth resets <strong>wood</strong>, <strong>strength</strong>, <strong>swing</strong>, <strong>crit</strong>, <strong>workers</strong>, and every <strong>stage gate</strong> back to Sapling Clearing. You keep Malachite Cores, your axe tier, every hatched pet, prestige crystals, and skill ranks. The first run starts at strength 30; later runs start at ${rebirthStrength(state.skills)}.</p>
     </div>
     <div class="meter"><div style="width:${pct}%"></div></div>
     <p class="lede">This run ${formatNumber(state.runWood)} / ${formatNumber(PRESTIGE_THRESHOLD)} · rebirth mints <strong>${gain}</strong> crystals.</p>
@@ -187,4 +190,35 @@ function renderPrestige(state: GameState): string {
         })
         .join('')}
     </div>`;
+}
+
+function renderMap(state: GameState): string {
+  const unlocked = state.unlockedRoomIndex;
+  const next = unlocked + 1;
+  const stages = STAGES.map((stage) => {
+    const rooms = ROOMS.filter((room) => room.stage === stage.id);
+    const body = rooms
+      .map((room) => {
+        const preview = roomByIndex(room.index);
+        let action = `<span class="tag">Locked</span>`;
+        if (room.index <= unlocked) {
+          action = `<button type="button" class="go" data-act="tp-${room.index}">Go</button>`;
+        } else if (room.index === next) {
+          const afford = state.wood >= room.cost;
+          action = `<button type="button" class="go" data-act="unlock-next" ${afford ? '' : 'disabled'}>Unlock ${formatNumber(room.cost)}</button>`;
+        }
+        return `<div class="room-row ${room.index <= unlocked ? 'open' : ''}">
+          <span class="row-copy"><strong>${room.stage}-${room.room} ${room.name}</strong><small>HP ${formatNumber(preview.hp)} · ${formatNumber(preview.yield)} wood/hit</small></span>
+          ${action}
+        </div>`;
+      })
+      .join('');
+    return `<section class="stage-block" style="--accent:${stage.accent}">
+      <h3><i></i>${stage.name}</h3>
+      ${body}
+    </section>`;
+  }).join('');
+  return `<button type="button" class="wide" data-act="tp-hub">Teleport to Hub Plaza</button>
+    <p class="lede">${unlocked + 1} / 21 rooms open. Gates unlock in order, one courtyard at a time.</p>
+    ${stages}`;
 }

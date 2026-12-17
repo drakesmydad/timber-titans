@@ -11,6 +11,7 @@ import {
 } from './game/balance';
 import { formatDuration, formatNumber } from './game/format';
 import { stickFromDrag } from './game/joystick';
+import { ROOMS, locationLabel, roomCenterZ, tryUnlockNext } from './game/map';
 import { hatchPet, RARITY_LABEL, SPECIES_LABEL, tryEquip, tryUnequip } from './game/pets';
 import { passiveWoodPerSecond } from './game/offline';
 import { buySkill, rebirth } from './game/prestige';
@@ -34,6 +35,7 @@ declare global {
       petCount: () => number;
     chopCount: () => number;
     pos: () => { x: number; z: number; rot: number };
+    teleport: (x: number, z: number) => void;
   };
 }
 }
@@ -59,7 +61,8 @@ const state: GameState = loaded.state;
 const world = new World(canvas, { x: state.heroX, z: state.heroZ, rot: state.heroRot });
 world.syncAxe(state.axeTier);
 world.syncPets(state.pets, state.equipped);
-world.syncWorkers(state.workers);
+world.syncGates(state.unlockedRoomIndex);
+world.syncWorkers(state.workers, state.unlockedRoomIndex);
 
 let boost = false;
 let chopPointer: number | null = null;
@@ -379,7 +382,7 @@ function handle(act: string): void {
   else if (act === 'buy-power') note = tryBuyCritPower(state) ? 'Crits hit harder' : 'Need more wood';
   else if (act === 'buy-worker') {
     if (tryBuyWorker(state)) {
-      world.syncWorkers(state.workers);
+      world.syncWorkers(state.workers, state.unlockedRoomIndex);
       note = 'Worker hired';
     } else note = 'Need more wood';
   } else if (act === 'buy-axe') {
@@ -412,7 +415,33 @@ function handle(act: string): void {
     note = buySkill(state, id) ? 'Perk learned' : 'Need prestige crystals';
   } else if (act === 'prestige') {
     const result = rebirth(state);
-    note = result.ok ? `Reborn · +${result.gained} crystals` : 'Reach 50K run wood first';
+    if (result.ok) {
+      world.teleport(0, 2.2, 0);
+      world.syncGates(0);
+      world.syncWorkers(0, 0);
+      note = `Reborn · +${result.gained} crystals`;
+    } else note = 'Reach 50K run wood first';
+  } else if (act === 'unlock-next') {
+    const next = ROOMS[state.unlockedRoomIndex + 1];
+    if (next && tryUnlockNext(state)) {
+      world.syncGates(state.unlockedRoomIndex);
+      world.syncWorkers(state.workers, state.unlockedRoomIndex);
+      const gateZPos = roomCenterZ(next.index) + 14 - 0.2;
+      world.burst(0, 1.4, gateZPos, next.kind);
+      note = `${next.name} is open`;
+    } else note = 'Need more wood';
+  } else if (act === 'tp-hub') {
+    world.teleport(0, 2.2, 0);
+    closeSheet();
+    return;
+  } else if (act.startsWith('tp-')) {
+    const index = Number(act.slice(3));
+    const room = ROOMS[index];
+    if (room && index <= state.unlockedRoomIndex) {
+      world.teleport(0, roomCenterZ(index), 0);
+      closeSheet();
+      return;
+    }
   }
   if (note) toast(note);
   paintSheet();
@@ -511,6 +540,18 @@ retreatBtn.addEventListener('pointerdown', (event) => {
   event.preventDefault();
   retreat();
 });
+const gateBtn = document.querySelector('#gate-unlock') as HTMLButtonElement;
+const locPill = document.querySelector('#loc-pill') as HTMLButtonElement;
+gateBtn.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  handle('unlock-next');
+});
+locPill.addEventListener('click', () => {
+  if (fight) return;
+  if (sheet === 'map') closeSheet();
+  else openSheet('map');
+});
 
 function guardDoubleTapZoom(el: Element): void {
   let lastEnd = 0;
@@ -526,7 +567,7 @@ function guardDoubleTapZoom(el: Element): void {
   );
 }
 
-document.querySelectorAll('#chop, #burst, #retreat, #dock button, #sheet button').forEach((el) => {
+document.querySelectorAll('#chop, #burst, #retreat, #gate-unlock, #loc-pill, #dock button, #sheet button').forEach((el) => {
   guardDoubleTapZoom(el);
 });
 
@@ -579,6 +620,7 @@ window.__TIMBER__ = {
   petCount: () => world.petCount(),
   chopCount: () => chops,
   pos: () => world.forestPosition(),
+  teleport: (x: number, z: number) => world.teleport(x, z, 0),
 };
 
 let last = performance.now();
@@ -613,10 +655,20 @@ function frame(now: number): void {
     const pad = world.nearbyPad();
     if (pad && !sheet && suppressPad !== pad) openSheet(pad);
     if (!pad) suppressPad = null;
+    const gate = world.nearbyLockedGate();
+    const nextGate = ROOMS[state.unlockedRoomIndex + 1];
+    if (!sheet && gate && nextGate && gate.index === nextGate.index) {
+      gateBtn.hidden = false;
+      const label = `Unlock ${nextGate.name} · ${formatNumber(nextGate.cost)}`;
+      if (gateBtn.textContent !== label) gateBtn.textContent = label;
+    } else gateBtn.hidden = true;
+    world.syncWorkers(state.workers, state.unlockedRoomIndex);
   } else {
+    gateBtn.hidden = true;
     updateFight(dt);
     updateBossHud();
   }
+  setText('#loc-name', locationLabel(fight ? null : world.currentRoom()));
 
   world.update(dt);
   world.render();

@@ -79,6 +79,7 @@ export function sanitizeState(raw: unknown): GameState | null {
     heroX: finiteOr(src.heroX, base.heroX),
     heroZ: finiteOr(src.heroZ, base.heroZ),
     heroRot: finiteOr(src.heroRot, 0),
+    unlockedRoomIndex: int(src.unlockedRoomIndex, 0, 0, 20),
   };
   return state;
 }

@@ -282,6 +282,41 @@ export function createTree(kind: TreeKind): TreeModel {
       group.add(shard);
       spin.push(shard);
     }
+  } else if (kind === 'redwood' || kind === 'frost' || kind === 'ember') {
+    const look = {
+      redwood: { bark: 0x6a2a28, leaf: 0xc4453a, glow: 0.15 },
+      frost: { bark: 0xe7f4fb, leaf: 0x9fe7ff, glow: 0.45 },
+      ember: { bark: 0x2a2428, leaf: 0xff6a2a, glow: 0.7 },
+    }[kind];
+    const bark = surface(look.bark, { emissive: look.bark, ei: look.glow * 0.4 });
+    const leaf = surface(look.leaf, { emissive: look.leaf, ei: look.glow });
+    pulse.push(leaf);
+    group.add(trunk(kind === 'redwood' ? 0.32 : 0.22, kind === 'redwood' ? 2.6 : 1.8, bark));
+    const heights = [2.1, 2.9, 3.55];
+    const radii = [1.05, 0.78, 0.46];
+    for (let i = 0; i < 3; i++) {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(radii[i], 1.15 - i * 0.15, 6), leaf);
+      cone.position.y = heights[i];
+      cone.castShadow = true;
+      group.add(cone);
+    }
+  } else if (kind === 'astral') {
+    const bark = surface(0x3a2a78, { emissive: 0x6d28d9, ei: 0.7 });
+    const crystal = surface(0xe9d5ff, { emissive: 0xc084fc, ei: 0.95 });
+    pulse.push(bark, crystal);
+    group.add(trunk(0.24, 2.5, bark));
+    for (const [x, y, z, s] of [
+      [0.4, 2.4, 0.1, 0.34],
+      [-0.35, 2.9, -0.1, 0.4],
+      [0.05, 3.5, 0.15, 0.28],
+      [-0.45, 1.8, 0.3, 0.22],
+      [0.5, 1.9, -0.25, 0.22],
+    ] as [number, number, number, number][]) {
+      const shard = new THREE.Mesh(new THREE.OctahedronGeometry(s, 0), crystal);
+      shard.position.set(x, y, z);
+      group.add(shard);
+      spin.push(shard);
+    }
   } else {
     const bark = surface(0x6a3d1d, { emissive: 0x3a2010, ei: 0.15, rough: 0.8 });
     group.add(trunk(0.82, 3.5, bark));
@@ -476,6 +511,10 @@ export const CHIP_COLORS: Record<TreeKind, number[]> = {
   pine: [0xf2d2a2, 0xc9864a, 0x8fbf63, 0xfff1c9],
   oak: [0xe7c39a, 0xa56b3c, 0x6d8f45, 0xffe7c2],
   birch: [0xfff6d8, 0xf5c542, 0xffe08a, 0xffffff],
+  redwood: [0xf0b0a0, 0xc4453a, 0x8a3030, 0xffe1c4],
+  frost: [0xf4fbff, 0x9fe7ff, 0xd7eef8, 0xffffff],
+  ember: [0xffb08a, 0xff6a2a, 0x3a2428, 0xffe14a],
+  astral: [0xe9d5ff, 0xc084fc, 0x9af0ff, 0xffffff],
   crystal: [0x9af0ff, 0xc4b5fd, 0x67e8f9, 0xf5e6ff],
   immortal: [0xffd56a, 0xc6e25a, 0xf2d2a2, 0xe9d5ff],
 };

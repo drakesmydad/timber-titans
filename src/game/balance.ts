@@ -32,6 +32,10 @@ export const TREE_STATS: Record<
   oak: { name: 'Ancient Oak', yield: 10, hp: 3200, respawn: 8 },
   birch: { name: 'Golden Birch', yield: 22, hp: 16000, respawn: 10 },
   crystal: { name: 'Crystal Redwood', yield: 50, hp: 64000, respawn: 12 },
+  redwood: { name: 'Crimson Redwood', yield: 6500, hp: 500000, respawn: 8 },
+  frost: { name: 'Frost Pine', yield: 75000, hp: 6000000, respawn: 8 },
+  ember: { name: 'Ember Canopy', yield: 900000, hp: 70000000, respawn: 9 },
+  astral: { name: 'Starlight Tree', yield: 11000000, hp: 800000000, respawn: 9 },
   immortal: { name: 'The Immortal Tree', yield: 8, hp: 1800, respawn: 0, immortal: true },
 };
 

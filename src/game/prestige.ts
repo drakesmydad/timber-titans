@@ -12,6 +12,7 @@ export function buySkill(state: GameState, id: SkillId): boolean {
 /**
  * Rebirth resets wood and the regular upgrade track.
  * Keeps Malachite, axe tier, pets, equipped pets, prestige skills, and lifetime wood.
+ * Stage gates close again, back to Stage 1 Room 1.
  * Crystals from this run are added, then the run counter clears.
  */
 export function rebirth(state: GameState): { ok: boolean; gained: number } {
@@ -25,5 +26,6 @@ export function rebirth(state: GameState): { ok: boolean; gained: number } {
   state.critChanceLevel = 0;
   state.critPowerLevel = 0;
   state.workers = 0;
+  state.unlockedRoomIndex = 0;
   return { ok: true, gained };
 }

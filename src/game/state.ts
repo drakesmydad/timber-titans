@@ -28,6 +28,7 @@ export function createInitialState(): GameState {
     heroX: 0,
     heroZ: 1.7,
     heroRot: 0,
+    unlockedRoomIndex: 0,
   };
 }
 
