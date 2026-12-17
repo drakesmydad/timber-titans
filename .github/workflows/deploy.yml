@@ -44,6 +44,10 @@ jobs:
         with:
           path: dist
 
+      # The Pages API sometimes cannot see a just-finalized artifact.
+      - name: Wait for artifact
+        run: sleep 15
+
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
