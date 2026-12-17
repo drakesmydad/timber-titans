@@ -20,18 +20,27 @@ html, body {
   height: 100%;
   overflow: hidden;
   background: #87c6ea;
-  touch-action: none;
+  touch-action: manipulation;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior: none;
+}
+
+button {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 #app {
   position: fixed;
   inset: 0;
   overflow: hidden;
-  touch-action: none;
+  touch-action: manipulation;
   color: var(--ink);
 }
 #app.fighting #sheet,
@@ -176,14 +185,15 @@ html, body {
 #stick {
   position: absolute;
   z-index: 3;
-  width: 112px;
-  height: 112px;
-  margin-left: -56px;
-  margin-top: -56px;
+  width: 176px;
+  height: 176px;
+  margin-left: -88px;
+  margin-top: -88px;
   border-radius: 50%;
   background: rgba(8, 14, 22, 0.28);
   border: 2px solid rgba(255, 255, 255, 0.28);
   pointer-events: none;
+  touch-action: none;
 }
 #stick-knob {
   position: absolute;
@@ -195,6 +205,14 @@ html, body {
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.88);
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.25);
+}
+
+#view,
+#chop,
+#burst,
+#retreat,
+#dock button {
+  touch-action: none;
 }
 
 #chop {
@@ -315,6 +333,7 @@ html, body {
   overflow: auto;
   padding: 4px 12px 92px;
   -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
 }
 .lede, .callout p, .empty-copy, .boss-card p { margin: 0 0 10px; color: var(--muted); font-size: 13px; line-height: 1.35; }
 .stack { display: flex; flex-direction: column; gap: 8px; }

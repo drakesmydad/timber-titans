@@ -10,6 +10,7 @@ import {
   woodGained,
 } from './game/balance';
 import { formatDuration, formatNumber } from './game/format';
+import { stickFromDrag } from './game/joystick';
 import { hatchPet, RARITY_LABEL, SPECIES_LABEL, tryEquip, tryUnequip } from './game/pets';
 import { passiveWoodPerSecond } from './game/offline';
 import { buySkill, rebirth } from './game/prestige';
@@ -439,22 +440,19 @@ canvas.addEventListener('pointerdown', (event) => {
   stick.style.left = `${originX}px`;
   stick.style.top = `${originY}px`;
   knob.style.transform = 'translate(0px, 0px)';
-  canvas.setPointerCapture(event.pointerId);
+  try {
+    canvas.setPointerCapture(event.pointerId);
+  } catch {
+    /* The pointer can already be gone on a canceled or synthetic event. */
+  }
 });
 
 canvas.addEventListener('pointermove', (event) => {
   if (event.pointerId !== joyPointer) return;
-  const radius = 48;
-  let dx = event.clientX - originX;
-  let dy = event.clientY - originY;
-  const mag = Math.hypot(dx, dy) || 1;
-  if (mag > radius) {
-    dx = (dx / mag) * radius;
-    dy = (dy / mag) * radius;
-  }
-  joyX = dx / radius;
-  joyY = -dy / radius;
-  knob.style.transform = `translate(${dx}px, ${dy}px)`;
+  const reading = stickFromDrag(event.clientX - originX, event.clientY - originY);
+  joyX = reading.x;
+  joyY = reading.y;
+  knob.style.transform = `translate(${reading.knobX}px, ${reading.knobY}px)`;
 });
 
 function endJoy(event: PointerEvent): void {
@@ -501,8 +499,46 @@ sheetBody.addEventListener('click', (event) => {
   const act = target.dataset.act;
   if (act) handle(act);
 });
-document.querySelector('#burst')?.addEventListener('click', () => burstSkill());
-document.querySelector('#retreat')?.addEventListener('click', () => retreat());
+const burstBtn = document.querySelector('#burst') as HTMLButtonElement;
+const retreatBtn = document.querySelector('#retreat') as HTMLButtonElement;
+burstBtn.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  burstSkill();
+});
+retreatBtn.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  retreat();
+});
+
+function guardDoubleTapZoom(el: Element): void {
+  let lastEnd = 0;
+  el.addEventListener('dblclick', (event) => event.preventDefault());
+  el.addEventListener(
+    'touchend',
+    (event) => {
+      const now = performance.now();
+      if (now - lastEnd < 320) event.preventDefault();
+      lastEnd = now;
+    },
+    { passive: false },
+  );
+}
+
+document.querySelectorAll('#chop, #burst, #retreat, #dock button, #sheet button').forEach((el) => {
+  guardDoubleTapZoom(el);
+});
+
+for (const name of ['gesturestart', 'gesturechange'] as const) {
+  document.addEventListener(
+    name,
+    (event) => {
+      event.preventDefault();
+    },
+    { passive: false },
+  );
+}
 banner.addEventListener('click', () => {
   banner.hidden = true;
 });

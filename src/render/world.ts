@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TREE_STATS } from '../game/balance';
+import { MOVE_SPEED } from '../game/joystick';
 import type { Pet, SheetId, TreeKind } from '../game/types';
 import {
   CHIP_COLORS,
@@ -255,6 +256,8 @@ export class World {
   private readonly proj = new THREE.Vector3();
   private readonly focusV = new THREE.Vector3();
   private moving = false;
+  private velX = 0;
+  private velZ = 0;
   private mode: 'forest' | 'boss' = 'forest';
   private petKey = '';
   private time = 0;
@@ -653,32 +656,51 @@ export class World {
   }
 
   moveHero(dt: number, stickX: number, stickY: number): boolean {
-    if (this.mode !== 'forest') return false;
+    if (this.mode !== 'forest') {
+      this.velX = 0;
+      this.velZ = 0;
+      return false;
+    }
     const mag = Math.hypot(stickX, stickY);
-    if (mag < 0.12) return false;
-    const nx = stickX / Math.min(1, mag);
-    const ny = stickY / Math.min(1, mag);
-    this.camera.getWorldDirection(this.forward);
-    this.forward.y = 0;
-    if (this.forward.lengthSq() < 1e-5) this.forward.set(0, 0, -1);
-    this.forward.normalize();
-    this.right.crossVectors(this.forward, this.up).normalize();
-    this.dir.set(0, 0, 0).addScaledVector(this.right, nx).addScaledVector(this.forward, ny);
-    if (this.dir.lengthSq() < 1e-5) return false;
-    this.dir.normalize();
-    const speed = 6.9 * Math.min(1, mag);
+    let desiredX = 0;
+    let desiredZ = 0;
+    if (mag > 0.04) {
+      const nx = stickX / mag;
+      const ny = stickY / mag;
+      this.camera.getWorldDirection(this.forward);
+      this.forward.y = 0;
+      if (this.forward.lengthSq() < 1e-5) this.forward.set(0, 0, -1);
+      this.forward.normalize();
+      this.right.crossVectors(this.forward, this.up).normalize();
+      this.dir.set(0, 0, 0).addScaledVector(this.right, nx).addScaledVector(this.forward, ny);
+      if (this.dir.lengthSq() > 1e-5) {
+        this.dir.normalize();
+        const speed = MOVE_SPEED * Math.min(1, mag);
+        desiredX = this.dir.x * speed;
+        desiredZ = this.dir.z * speed;
+      }
+    }
+    const blend = 1 - Math.exp(-dt * 7.5);
+    this.velX += (desiredX - this.velX) * blend;
+    this.velZ += (desiredZ - this.velZ) * blend;
+    if (Math.hypot(this.velX, this.velZ) < 0.08) {
+      this.velX = 0;
+      this.velZ = 0;
+      this.moving = false;
+      return false;
+    }
     const hero = this.hero.group;
-    hero.position.x += this.dir.x * speed * dt;
-    hero.position.z += this.dir.z * speed * dt;
-    const target = Math.atan2(-this.dir.x, -this.dir.z);
+    hero.position.x += this.velX * dt;
+    hero.position.z += this.velZ * dt;
+    const target = Math.atan2(-this.velX, -this.velZ);
     const delta = Math.atan2(Math.sin(target - hero.rotation.y), Math.cos(target - hero.rotation.y));
-    hero.rotation.y += delta * Math.min(1, dt * 12);
+    hero.rotation.y += delta * (1 - Math.exp(-dt * 5.5));
     this.constrain(hero);
     this.moving = true;
     this.homeX = hero.position.x;
     this.homeZ = hero.position.z;
     this.homeRot = hero.rotation.y;
-    return true;
+    return mag > 0.04;
   }
 
   private constrain(hero: THREE.Group): void {

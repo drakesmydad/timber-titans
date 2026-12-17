@@ -82,7 +82,7 @@ async function shot(name) {
 // Walk toward the immortal tree and chop.
 await page.keyboard.down('ArrowUp');
 let afterChop = { chops: 0, wood: 0, pos: { x: 0, z: 0 } };
-for (let i = 0; i < 24; i++) {
+for (let i = 0; i < 40; i++) {
   await page.waitForTimeout(150);
   afterChop = await page.evaluate(() => ({
     chops: window.__TIMBER__.chopCount(),
@@ -131,12 +131,73 @@ await shot('gameplay');
 await page.click('[data-tab="boss"]');
 await page.waitForTimeout(300);
 await page.click('[data-act="fight-0"]');
-await page.waitForTimeout(900);
-const fighting = await page.evaluate(() => document.querySelector('#boss-ui')?.hidden === false);
-if (!fighting) errors.push('boss ui did not open');
+await page.waitForTimeout(500);
+const touch = await page.evaluate(() => {
+  const read = (sel) => getComputedStyle(document.querySelector(sel)).touchAction;
+  return {
+    chop: read('#chop'),
+    burst: read('#burst'),
+    retreat: read('#retreat'),
+    dock: read('#dock button'),
+    canvas: read('#view'),
+    sheet: read('#sheet-body'),
+    body: getComputedStyle(document.body).touchAction,
+    scale: window.visualViewport ? window.visualViewport.scale : 1,
+  };
+});
+for (const [name, value] of Object.entries(touch)) {
+  if (name === 'sheet') {
+    if (value !== 'pan-y') errors.push(`sheet touch-action ${value}`);
+    continue;
+  }
+  if (name === 'body') {
+    if (value !== 'manipulation') errors.push(`body touch-action ${value}`);
+    continue;
+  }
+  if (name === 'scale') continue;
+  if (value === 'auto' || (value !== 'none' && value !== 'manipulation')) {
+    errors.push(`${name} touch-action ${value}`);
+  }
+}
+const beforeScale = touch.scale;
+for (let i = 0; i < 10; i++) {
+  await page.locator('#burst').dispatchEvent('pointerdown', { button: 0, pointerId: 1 });
+  await page.locator('#burst').dispatchEvent('touchend');
+  await page.waitForTimeout(40);
+}
+await page.waitForTimeout(200);
+const afterBurst = await page.evaluate(() => ({
+  scale: window.visualViewport ? window.visualViewport.scale : 1,
+  fighting: document.querySelector('#boss-ui')?.hidden === false,
+}));
+if (!afterBurst.fighting) errors.push('boss ui did not open');
+if (Math.abs(afterBurst.scale - beforeScale) > 0.01 || afterBurst.scale !== 1) {
+  errors.push(`viewport scale changed ${beforeScale} -> ${afterBurst.scale}`);
+}
 await shot('boss');
-await page.click('#retreat');
+await page.locator('#retreat').dispatchEvent('pointerdown', { button: 0, pointerId: 1 });
 await page.waitForTimeout(400);
+
+const box = await page.locator('canvas').boundingBox();
+const originX = box.x + box.width * 0.5;
+const originY = box.y + box.height * 0.55;
+const beforeNudge = await page.evaluate(() => window.__TIMBER__.pos());
+await page.mouse.move(originX, originY);
+await page.mouse.down();
+await page.mouse.move(originX + 8, originY);
+await page.waitForTimeout(220);
+const afterTiny = await page.evaluate(() => window.__TIMBER__.pos());
+await page.mouse.move(originX + 78, originY, { steps: 6 });
+await page.waitForTimeout(650);
+const afterFull = await page.evaluate(() => window.__TIMBER__.pos());
+await page.mouse.up();
+await page.waitForTimeout(250);
+const nudge = {
+  tinyShift: Math.hypot(afterTiny.x - beforeNudge.x, afterTiny.z - beforeNudge.z),
+  fullShift: Math.hypot(afterFull.x - beforeNudge.x, afterFull.z - beforeNudge.z),
+};
+if (nudge.tinyShift > 0.2) errors.push(`deadzone too sensitive ${nudge.tinyShift}`);
+if (nudge.fullShift < 0.45) errors.push(`full drag did not move ${nudge.fullShift}`);
 
 await page.click('[data-tab="prestige"]');
 await page.waitForTimeout(400);
@@ -149,6 +210,8 @@ const report = {
   afterChop,
   afterStrength,
   pets,
+  touch,
+  nudge,
   errors,
 };
 fs.writeFileSync('/tmp/timber-playtest.json', JSON.stringify(report, null, 2));
