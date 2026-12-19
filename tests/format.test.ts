@@ -19,6 +19,13 @@ describe('formatNumber', () => {
     expect(formatNumber(999_999)).toBe('1M');
   });
 
+  it('formats egg costs, rebirth crystals, and past-Dc values', () => {
+    expect(formatNumber(1_429_074_355)).toBe('1.43B');
+    expect(formatNumber(2_941_085_773_651)).toBe('2.94T');
+    expect(formatNumber(1e33)).toBe('1Dc');
+    expect(formatNumber(1.23e38)).toBe('1.23e38');
+  });
+
   it('keeps a sign and rejects non-finite values', () => {
     expect(formatNumber(-1240)).toBe('-1.24K');
     expect(formatNumber(Number.NaN)).toBe('0');
