@@ -7,10 +7,6 @@ import type { Pet, SheetId, TreeKind } from '../game/types';
 import {
   CHIP_COLORS,
   applyAxeTier,
-  createBoss,
-  createLumberjack,
-  createPet,
-  createTree,
   stepRig,
   surface,
   triggerSwing,
@@ -18,12 +14,28 @@ import {
   type SwingState,
 } from './models';
 import { textures, type GroundKind } from './textures';
+import type { ModelLibrary } from './assets';
+import {
+  createWorldBoss,
+  createWorldHero,
+  createWorldPet,
+  createWorldTree,
+  placeProp,
+  stepHeroActor,
+  tintAxe,
+  type HeroActor,
+} from './gltfActors';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
-const CAM_BACK = 9.2;
-const CAM_SIDE = 2.4;
-const CAM_HEIGHT = 7.2;
-const LOOK_AHEAD = 1.35;
-const LOOK_Y = 1.15;
+const CAM_BACK = 9.8;
+const CAM_SIDE = 2.2;
+const CAM_HEIGHT = 7.35;
+const LOOK_AHEAD = 1.9;
+const LOOK_Y = 1.35;
 
 const LAYOUT: { kind: TreeKind; x: number; z: number; scale: number }[] = [
   { kind: 'immortal', x: 4.2, z: -1.2, scale: 1.12 },
@@ -254,7 +266,14 @@ export class World {
   private readonly gates: { index: number; z: number; blocked: boolean; barrier: THREE.Mesh }[] = [];
   private unlockedNorth = roomCenterZ(0) - ROOM_HALF + 1.2;
   private workerRoom = -1;
-  private readonly hero: Rig;
+  private readonly hero: HeroActor;
+  private readonly library: ModelLibrary;
+  private composer: EffectComposer | null = null;
+  private bloomOk = true;
+  private waterMat: THREE.ShaderMaterial | null = null;
+  private grass: THREE.InstancedMesh | null = null;
+  private readonly petMixers: THREE.AnimationMixer[] = [];
+  private readonly bossMixers: (THREE.AnimationMixer | undefined)[] = [];
   private readonly heroSwing: SwingState = { t: 0 };
   private readonly heroPhase = { v: 0 };
   private readonly trees: TreeActor[] = [];
@@ -288,7 +307,8 @@ export class World {
   private homeZ = 1.7;
   private homeRot = 0;
 
-  constructor(canvas: HTMLCanvasElement, start: { x: number; z: number; rot: number }) {
+  constructor(canvas: HTMLCanvasElement, start: { x: number; z: number; rot: number }, library: ModelLibrary) {
+    this.library = library;
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -301,11 +321,14 @@ export class World {
     this.renderer.setClearColor(0x8ec8ef, 1);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    this.camera = new THREE.PerspectiveCamera(48, 1, 0.1, 200);
+    this.camera = new THREE.PerspectiveCamera(52, 1, 0.1, 220);
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
     this.scene.fog = this.forestFog;
     this.scene.add(this.forest);
     this.scene.add(this.arena);
@@ -365,8 +388,9 @@ export class World {
     this.buildNorthRoad();
     this.buildRooms();
 
-    this.hero = createLumberjack();
-    applyAxeTier(this.hero, 0);
+    this.hero = createWorldHero(this.library);
+    tintAxe(this.hero, 0);
+    if (!this.hero.mixer) applyAxeTier(this.hero, 0);
     this.hero.group.position.set(start.x, 0, start.z);
     this.hero.group.rotation.y = start.rot;
     this.homeX = start.x;
@@ -401,6 +425,8 @@ export class World {
     this.buildAmbient();
 
     this.buildArena();
+    this.buildGrass();
+    this.setupComposer();
     this.camera.position.set(start.x + CAM_SIDE, CAM_HEIGHT, start.z + CAM_BACK);
     this.camera.lookAt(start.x, LOOK_Y, start.z - LOOK_AHEAD);
     this.resize();
@@ -415,10 +441,23 @@ export class World {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    this.composer?.setSize(w, h);
   }
 
   render(): void {
+    if (this.composer && this.bloomOk) {
+      try {
+        this.composer.render();
+        return;
+      } catch {
+        this.bloomOk = false;
+      }
+    }
     this.renderer.render(this.scene, this.camera);
+  }
+
+  modelsLoaded(): number {
+    return this.library.models.size;
   }
 
   petCount(): number {
@@ -451,10 +490,49 @@ export class World {
     cliff.position.y = -1.25;
     this.forest.add(cliff);
 
-    const water = new THREE.Mesh(
-      new THREE.CircleGeometry(70, 40),
-      surface(0x2f8fd0, { emissive: 0x0a4e86, ei: 0.35, rough: 0.25, metal: 0.15 }),
-    );
+    this.waterMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uMode: { value: 0 },
+      },
+      vertexShader: `
+        uniform float uTime;
+        varying vec2 vUv;
+        varying float vWave;
+        void main() {
+          vUv = uv;
+          vec3 p = position;
+          float wave = sin(p.x * 0.35 + uTime * 1.3) * 0.08 + cos(p.y * 0.28 + uTime * 1.1) * 0.06;
+          p.z += wave;
+          vWave = wave;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uMode;
+        varying vec2 vUv;
+        varying float vWave;
+        void main() {
+          vec3 deep = vec3(0.08, 0.32, 0.55);
+          vec3 shallow = vec3(0.22, 0.62, 0.82);
+          if (uMode > 1.5) {
+            deep = vec3(0.08, 0.04, 0.16);
+            shallow = vec3(0.42, 0.28, 0.85);
+          } else if (uMode > 0.5) {
+            deep = vec3(0.28, 0.05, 0.02);
+            shallow = vec3(0.95, 0.32, 0.08);
+          }
+          float foam = smoothstep(0.42, 0.5, length(vUv - 0.5));
+          vec3 color = mix(deep, shallow, 0.45 + vWave * 2.0);
+          color += foam * vec3(0.85, 0.95, 1.0) * 0.35;
+          float sparkle = step(0.97, fract(sin(dot(vUv * 40.0 + uTime, vec2(12.9, 78.2))) * 43758.5));
+          color += sparkle * 0.25;
+          gl_FragColor = vec4(color, 1.0);
+        }
+      `,
+    });
+    const water = new THREE.Mesh(new THREE.CircleGeometry(70, 48), this.waterMat);
     water.rotation.x = -Math.PI / 2;
     water.position.y = -0.72;
     this.forest.add(water);
@@ -549,6 +627,7 @@ export class World {
     }
 
     const rockMat = surface(0x8e99a4, { rough: 0.95, map: textures().stone });
+    this.placeLibraryProps();
     const rocks: [number, number, number][] = [
       [13.2, 6.4, 0.45],
       [-13.4, 8.2, 0.55],
@@ -612,7 +691,7 @@ export class World {
   private buildTrees(): void {
     LAYOUT.forEach((spot, index) => {
       const stats = TREE_STATS[spot.kind];
-      const model = createTree(spot.kind);
+      const model = createWorldTree(this.library, spot.kind, index);
       model.group.position.set(spot.x, 0, spot.z);
       model.group.rotation.y = index * 0.7;
       model.group.scale.setScalar(spot.scale);
@@ -749,7 +828,7 @@ export class World {
       group.add(barrier);
       this.gates.push({ index: room.index, z: cz + ROOM_HALF - 0.2, blocked: room.index > 0, barrier });
       for (const [lx, lz] of spots) {
-        const model = createTree(room.kind);
+        const model = createWorldTree(this.library, room.kind, room.index);
         model.group.position.set(lx, 0, lz);
         model.group.scale.setScalar(room.scale);
         group.add(model.group);
@@ -785,6 +864,84 @@ export class World {
       group.visible = room.index <= 2;
       this.forest.add(group);
     }
+  }
+
+  private placeLibraryProps(): void {
+    const props: [string, number, number, number, number][] = [
+      ['rock', 0.7, 12.4, 5.6, 0.4],
+      ['rockB', 0.55, -12.8, 7.4, 1.1],
+      ['stump', 0.55, 11.2, -5.4, 0.2],
+      ['log', 0.4, -10.6, -6.8, 1.4],
+      ['bush', 0.8, 8.6, 9.4, 0.3],
+      ['flowers', 0.45, -8.2, 9.8, 0.8],
+      ['fence', 0.9, 12.2, 1.2, Math.PI / 2],
+      ['fence', 0.9, -12.2, 1.2, Math.PI / 2],
+      ['lantern', 1.5, 7.8, 3.2, 0.2],
+      ['lantern', 1.5, -7.8, 3.2, -0.2],
+      ['torch', 1.3, 5.4, -7.4, 0],
+      ['torch', 1.3, -5.4, -7.4, 0],
+      ['arch', 3.2, 0, -10.2, 0],
+      ['woodArch', 2.8, 0, 12.6, Math.PI],
+    ];
+    for (const [key, height, x, z, rot] of props) {
+      const prop = placeProp(this.library, key, height, x, z, rot);
+      if (prop) this.forest.add(prop);
+    }
+  }
+
+  private setupComposer(): void {
+    try {
+      const composer = new EffectComposer(this.renderer);
+      composer.addPass(new RenderPass(this.scene, this.camera));
+      const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.22, 0.32, 0.94);
+      composer.addPass(bloom);
+      composer.addPass(new OutputPass());
+      this.composer = composer;
+    } catch {
+      this.composer = null;
+      this.bloomOk = false;
+    }
+  }
+
+  private buildGrass(): void {
+    const blade = new THREE.ConeGeometry(0.035, 0.38, 3);
+    blade.translate(0, 0.19, 0);
+    const mat = new THREE.MeshStandardMaterial({ color: 0x6fbf4a, roughness: 0.85, flatShading: true });
+    const time = { value: 0 };
+    mat.userData.time = time;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = time;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uTime;')
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           float sway = sin(uTime * 1.6 + instanceMatrix[3].x * 0.7 + instanceMatrix[3].z * 0.5) * 0.12 * uv.y;
+           transformed.x += sway;`,
+        );
+    };
+    const count = 520;
+    const mesh = new THREE.InstancedMesh(blade, mat, count);
+    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+    const dummy = new THREE.Object3D();
+    let placed = 0;
+    for (let i = 0; i < count * 2 && placed < count; i++) {
+      const x = (Math.random() - 0.5) * 30;
+      const z = 14 - Math.random() * 28;
+      if (Math.hypot(x, z) > 16.5) continue;
+      if (Math.abs(x) < 1.6 && z < 12) continue;
+      dummy.position.set(x, 0, z);
+      dummy.rotation.y = Math.random() * Math.PI;
+      dummy.scale.setScalar(0.7 + Math.random() * 0.8);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(placed, dummy.matrix);
+      placed += 1;
+    }
+    mesh.count = placed;
+    mesh.instanceMatrix.needsUpdate = true;
+    this.grass = mesh;
+    this.forest.add(mesh);
   }
 
   private dressCourtyard(): void {
@@ -898,8 +1055,9 @@ export class World {
       this.arena.add(pillar);
     }
     for (let i = 0; i < 3; i++) {
-      const boss = createBoss(i);
-      boss.group.position.set(0, 0, -1.35);
+      const boss = createWorldBoss(this.library, i);
+      this.bossMixers.push(boss.mixer);
+      boss.group.position.set(0, 0, -2.1);
       boss.group.rotation.y = Math.PI;
       boss.group.visible = i === 0;
       this.bosses.push(boss.group);
@@ -1100,7 +1258,8 @@ export class World {
   }
 
   syncAxe(tier: number): void {
-    applyAxeTier(this.hero, tier);
+    if (this.hero.mixer) tintAxe(this.hero, tier);
+    else applyAxeTier(this.hero, tier);
   }
 
   syncPets(pets: Pet[], equipped: string[]): void {
@@ -1109,10 +1268,13 @@ export class World {
     this.petKey = key;
     for (const mesh of this.petMeshes) mesh.removeFromParent();
     this.petMeshes.length = 0;
+    this.petMixers.length = 0;
     for (const id of equipped) {
       const pet = pets.find((item) => item.id === id);
       if (!pet) continue;
-      const mesh = createPet(pet.species);
+      const made = createWorldPet(this.library, pet.species);
+      const mesh = made.group;
+      if (made.mixer) this.petMixers.push(made.mixer);
       const ring = new THREE.Mesh(
         new THREE.TorusGeometry(0.32, 0.04, 6, 16),
         new THREE.MeshBasicMaterial({
@@ -1155,7 +1317,7 @@ export class World {
     for (let i = 0; i < visual; i++) {
       const spot = yard[i % yard.length];
       if (!spot) break;
-      const rig = createLumberjack(shirts[i % shirts.length], 0.62);
+      const rig = createWorldHero(this.library, shirts[i % shirts.length], 0.62);
       const parent = spot.roomGroup ?? this.forest;
       const localZ = spot.roomGroup ? spot.z - roomCenterZ(roomIndex) : spot.z;
       rig.group.position.set(spot.x + 1.2, 0, localZ + 0.4);
@@ -1190,6 +1352,8 @@ export class World {
     this.sun.color.set(0xd7d4ff);
     this.hero.group.position.set(0, 0, 3.35);
     this.hero.group.rotation.y = 0;
+    this.camera.position.set(0.6, 6.8, 3.35 + 9.4);
+    this.camera.lookAt(0, 1.6, 0.4);
     this.activeBoss = index;
     this.bosses.forEach((boss, i) => {
       boss.visible = i === index;
@@ -1283,7 +1447,25 @@ export class World {
   update(dt: number): void {
     this.refreshRoomWindow();
     this.time += dt;
-    stepRig(this.hero, dt, this.moving, this.heroSwing, this.heroPhase);
+    if (this.hero.mixer) {
+      if (this.heroSwing.t > 0) {
+        this.heroSwing.t += dt * 2.4;
+        if (this.heroSwing.t >= 1) this.heroSwing.t = 0;
+      }
+      stepHeroActor(this.hero, dt, this.moving, this.heroSwing.t > 0);
+    } else stepRig(this.hero, dt, this.moving, this.heroSwing, this.heroPhase);
+    if (this.waterMat) {
+      this.waterMat.uniforms.uTime.value = this.time;
+      const room = roomIndexAt(this.hero.group.position.z);
+      const stage = room == null ? 0 : ROOMS[room].stage;
+      this.waterMat.uniforms.uMode.value = stage >= 7 ? 2 : stage >= 6 ? 1 : 0;
+    }
+    if (this.grass) {
+      const shader = this.grass.material as THREE.MeshStandardMaterial & { userData: { time?: { value: number } } };
+      if (shader.userData.time) shader.userData.time.value = this.time;
+    }
+    for (const mixer of this.petMixers) mixer.update(dt);
+    for (const mixer of this.bossMixers) mixer?.update(dt);
     this.moving = false;
     if (this.mode === 'forest') {
       const mood = this.biomeMood();
@@ -1312,11 +1494,11 @@ export class World {
     const backZ = Math.cos(rot);
     const sideX = Math.cos(rot);
     const sideZ = -Math.sin(rot);
-    const side = this.mode === 'boss' ? 0.35 : CAM_SIDE;
-    const back = this.mode === 'boss' ? 10.4 : CAM_BACK;
+    const side = this.mode === 'boss' ? 0.6 : CAM_SIDE;
+    const back = this.mode === 'boss' ? 9.4 : CAM_BACK;
     this.camDesired.set(
       hx + backX * back + sideX * side,
-      CAM_HEIGHT + (this.mode === 'boss' ? 0.3 : 0),
+      this.mode === 'boss' ? 6.8 : CAM_HEIGHT,
       hz + backZ * back + sideZ * side,
     );
     this.camera.position.lerp(this.camDesired, 1 - Math.exp(-dt * 5));
@@ -1325,7 +1507,7 @@ export class World {
       this.camera.position.y += Math.cos(this.time * 64) * this.shake * 0.08;
       this.shake = Math.max(0, this.shake - dt * 2.1);
     }
-    this.look.set(hx - Math.sin(rot) * LOOK_AHEAD, LOOK_Y, hz - Math.cos(rot) * LOOK_AHEAD);
+    this.look.set(hx - Math.sin(rot) * LOOK_AHEAD, this.mode === 'boss' ? 1.7 : LOOK_Y, hz - Math.cos(rot) * LOOK_AHEAD);
     this.camera.lookAt(this.look);
 
     for (const label of this.billboards) label.quaternion.copy(this.camera.quaternion);
@@ -1346,7 +1528,13 @@ export class World {
         worker.cool = 0.85 + (worker.phase.v % 0.5);
         triggerSwing(worker.swing);
       }
-      stepRig(worker.rig, dt, false, worker.swing, worker.phase);
+      if ((worker.rig as HeroActor).mixer) {
+        if (worker.swing.t > 0) {
+          worker.swing.t += dt * 2.4;
+          if (worker.swing.t >= 1) worker.swing.t = 0;
+        }
+        stepHeroActor(worker.rig as HeroActor, dt, false, worker.swing.t > 0);
+      } else stepRig(worker.rig, dt, false, worker.swing, worker.phase);
     }
 
     for (const tree of this.trees) {

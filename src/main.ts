@@ -37,9 +37,11 @@ declare global {
     chopCount: () => number;
     pos: () => { x: number; z: number; rot: number };
     teleport: (x: number, z: number) => void;
+    modelsLoaded: () => number;
   };
 }
 }
+import { loadModels } from './render/assets';
 import { World, type TreeSnapshot } from './render/world';
 import { renderSheet, sheetTitle } from './ui/sheets';
 
@@ -59,7 +61,8 @@ const bossUi = document.querySelector('#boss-ui') as HTMLElement;
 
 const loaded = loadGame(localStorage);
 const state: GameState = loaded.state;
-const world = new World(canvas, { x: state.heroX, z: state.heroZ, rot: state.heroRot });
+const models = await loadModels();
+const world = new World(canvas, { x: state.heroX, z: state.heroZ, rot: state.heroRot }, models);
 world.syncAxe(state.axeTier);
 world.syncPets(state.pets, state.equipped);
 world.syncGates(state.unlockedRoomIndex);
@@ -640,6 +643,7 @@ if (loaded.found && loaded.offlineWood > 0) {
 window.__TIMBER__ = {
   getState: () => state,
   petCount: () => world.petCount(),
+  modelsLoaded: () => world.modelsLoaded(),
   chopCount: () => chops,
   pos: () => world.forestPosition(),
   teleport: (x: number, z: number) => world.teleport(x, z, 0),

@@ -381,7 +381,8 @@ button {
 }
 #sheet .card {
   pointer-events: none;
-  transform: translateY(110%);
+  transform: translateY(120vh);
+  visibility: hidden;
   transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
   margin: 0 86px 0 8px;
   max-height: min(58dvh, 560px);
@@ -394,7 +395,7 @@ button {
   backdrop-filter: blur(18px);
 }
 #sheet.open { pointer-events: none; }
-#sheet.open .card { pointer-events: auto; transform: translateY(0); }
+#sheet.open .card { pointer-events: auto; visibility: visible; transform: translateY(0); }
 .grabber {
   width: 42px;
   height: 4px;
