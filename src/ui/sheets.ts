@@ -20,6 +20,7 @@ import {
   workerCost,
   chopsPerSecond,
 } from '../game/balance';
+import { autoUpgradeUnlocked, canAffordAutoUpgrade } from '../game/autoUpgrade';
 import { formatNumber } from '../game/format';
 import { ROOMS, STAGES, roomByIndex } from '../game/map';
 import { RARITY_LABEL, SPECIES_LABEL } from '../game/pets';
@@ -77,8 +78,15 @@ function renderUpgrades(state: GameState): string {
       </div>`
     : `<div class="axe-card"><div><strong>Astral Axe</strong><small>Pinnacle blade. Strength, swing, and crits never cap.</small></div></div>`;
   const pine = formatNumber(playerDps(state, TREE_STATS.pine.yield));
+  const auto = autoUpgradeUnlocked(state)
+    ? `<button type="button" class="auto-upgrade" id="auto-upgrade-btn" data-act="auto-upgrade" ${canAffordAutoUpgrade(state) ? '' : 'disabled'}>
+        <strong>Auto Upgrade</strong>
+        <small>Spend all wood · max DPS</small>
+      </button>`
+    : '';
   return `${axeBlock}
     <p class="lede">Pine DPS ${pine} · swing ${chopsPerSecond(state).toFixed(2)}/s · crit ${(critChanceOf(state) * 100).toFixed(0)}% ×${critMultiplier(state).toFixed(2)}</p>
+    ${auto}
     <div class="stack">
       ${upgradeRow('buy-strength', `Strength <em>Lv ${state.strength}</em>`, '+1 power on every hit', strengthCost(state.strength), state.wood)}
       ${upgradeRow('buy-swing', `Swing Speed <em>Lv ${state.swingLevel}</em>`, 'Faster chops, in the grove and on bosses', swingCost(state.swingLevel), state.wood)}
@@ -167,6 +175,11 @@ function renderPrestige(state: GameState): string {
       id: 'startStrength',
       name: 'Starting Strength',
       detail: `Rebirth strength ${rebirthStrength(state.skills)} · +6 per rank`,
+    },
+    {
+      id: 'autoUpgrade',
+      name: 'Auto Upgrade',
+      detail: 'Adds a one-tap button to Upgrades that spends all your wood on the best DPS upgrades.',
     },
   ];
   return `<div class="callout">

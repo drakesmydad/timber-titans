@@ -9,6 +9,7 @@ import {
   playerDps,
   woodGained,
 } from './game/balance';
+import { autoUpgradeUnlocked, runAutoUpgrade } from './game/autoUpgrade';
 import { formatDuration, formatNumber } from './game/format';
 import { stickFromDrag } from './game/joystick';
 import { ROOMS, locationLabel, roomCenterZ, tryUnlockNext } from './game/map';
@@ -163,6 +164,7 @@ function paintSheet(): void {
   sheetTitleEl.textContent = sheetTitle(sheet);
   sheetBody.innerHTML = renderSheet(sheet, state);
   sheetBody.scrollTop = top;
+  sheetBody.querySelectorAll('button').forEach((el) => guardDoubleTapZoom(el));
 }
 
 function openSheet(id: SheetId): void {
@@ -413,6 +415,17 @@ function handle(act: string): void {
   } else if (act.startsWith('skill-')) {
     const id = act.slice(6) as SkillId;
     note = buySkill(state, id) ? 'Perk learned' : 'Need prestige crystals';
+  } else if (act === 'auto-upgrade') {
+    if (!autoUpgradeUnlocked(state)) note = 'Unlock Auto Upgrade at the shrine';
+    else {
+      const result = runAutoUpgrade(state);
+      if (result.buys > 0) {
+        world.syncWorkers(state.workers, state.unlockedRoomIndex);
+        const gain = Math.max(0, result.dpsAfter - result.dpsBefore);
+        note = `Auto-upgraded ×${result.buys} (+${formatNumber(gain)} DPS)`;
+        persist();
+      } else note = 'Need more wood';
+    }
   } else if (act === 'prestige') {
     const result = rebirth(state);
     if (result.ok) {

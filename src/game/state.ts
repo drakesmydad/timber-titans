@@ -23,7 +23,7 @@ export function createInitialState(): GameState {
     axeTier: 0,
     pets: [],
     equipped: [],
-    skills: { woodMult: 0, swing: 0, petSlot: 0, autoCrit: 0, startStrength: 0 },
+    skills: { woodMult: 0, swing: 0, petSlot: 0, autoCrit: 0, startStrength: 0, autoUpgrade: 0 },
     bossesBeaten: [0, 0, 0],
     heroX: 0,
     heroZ: 1.7,

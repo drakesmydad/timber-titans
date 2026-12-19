@@ -452,7 +452,7 @@ button {
   text-align: center;
 }
 .price.poor { background: rgba(255, 255, 255, 0.12); color: var(--muted); }
-.row:disabled, .egg:disabled, .wide:disabled, .price.solid:disabled { opacity: 0.55; }
+.row:disabled, .egg:disabled, .wide:disabled, .price.solid:disabled, .auto-upgrade:disabled { opacity: 0.55; }
 .axe-card, .callout {
   display: flex;
   align-items: center;
@@ -509,6 +509,25 @@ button {
   color: white;
 }
 .wide { width: 100%; margin-bottom: 12px; background: #b388ff; color: #1b1030; }
+.auto-upgrade {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin: 0 0 10px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 16px;
+  background: #3ee0a2;
+  color: #073224;
+  font: inherit;
+  font-weight: 800;
+  text-align: left;
+  touch-action: none;
+}
+.auto-upgrade small { font-weight: 650; color: #0d4a36; font-size: 12px; }
+.auto-upgrade:disabled { opacity: 0.55; }
 .meter { height: 8px; border-radius: 99px; background: rgba(255, 255, 255, 0.08); overflow: hidden; margin-bottom: 8px; }
 .meter div { height: 100%; background: linear-gradient(90deg, #b388ff, #fff); }
 .callout { display: block; background: rgba(179, 136, 255, 0.12); border-color: rgba(179, 136, 255, 0.3); }

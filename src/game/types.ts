@@ -1,7 +1,7 @@
 export type Rarity = 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
 export type Species = 'slime' | 'golem' | 'fox' | 'owl' | 'drake';
 export type EggKind = 'wood' | 'crystal';
-export type SkillId = 'woodMult' | 'swing' | 'petSlot' | 'autoCrit' | 'startStrength';
+export type SkillId = 'woodMult' | 'swing' | 'petSlot' | 'autoCrit' | 'startStrength' | 'autoUpgrade';
 export type SheetId = 'upgrades' | 'pets' | 'boss' | 'prestige' | 'map';
 export type TreeKind =
   | 'pine'
@@ -29,6 +29,7 @@ export interface Skills {
   petSlot: number;
   autoCrit: number;
   startStrength: number;
+  autoUpgrade: number;
 }
 
 export interface GameState {

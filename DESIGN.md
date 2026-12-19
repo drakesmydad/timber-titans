@@ -104,6 +104,9 @@ The opening run starts at strength 30 so the first minutes are juicy. Later runs
 | Extra Pet Slot | +1 slot, three times |
 | Auto-Crit | +3% crit chance per rank |
 | Starting Strength | +6 strength after each rebirth |
+| Auto Upgrade | One rank, 2 crystals. Unlocks a button on Upgrades that spends remaining wood on the best DPS-per-wood buys |
+
+Auto Upgrade only spends wood. Each step buys the affordable Strength, Swing, Crit Chance (while under the 85% cap), Crit Power, or Worker level with the highest marginal DPS per wood, using expected chop DPS plus worker DPS. Ties go to the larger DPS gain. It never spends cores or crystals and never evolves the axe. The button stays hidden until the perk is bought, and the rank survives rebirth.
 
 ## Workers and offline
 

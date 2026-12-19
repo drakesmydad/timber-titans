@@ -163,6 +163,10 @@ export function skillCost(skills: Skills, id: SkillId): number | null {
     if (rank >= costs.length) return null;
     return costs[rank];
   }
+  if (id === 'autoUpgrade') {
+    if (rank >= 1) return null;
+    return 2;
+  }
   const base = id === 'autoCrit' ? 2 : 1;
   return Math.max(1, Math.round(base * Math.pow(1.45, rank)));
 }

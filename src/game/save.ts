@@ -74,6 +74,7 @@ export function sanitizeState(raw: unknown): GameState | null {
       petSlot,
       autoCrit: int(skillsRaw.autoCrit, 0),
       startStrength: int(skillsRaw.startStrength, 0),
+      autoUpgrade: Math.min(1, int(skillsRaw.autoUpgrade, 0, 0, 1)),
     },
     bossesBeaten: [int(beaten[0], 0), int(beaten[1], 0), int(beaten[2], 0)],
     heroX: finiteOr(src.heroX, base.heroX),
