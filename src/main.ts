@@ -11,6 +11,15 @@ import {
 } from './game/balance';
 import { autoUpgradeUnlocked, runAutoUpgrade } from './game/autoUpgrade';
 import { formatDuration, formatNumber } from './game/format';
+import {
+  FRENZY_SECONDS,
+  addFrenzyChop,
+  bossUnlocked,
+  claimImmortalMilestone,
+  eventWood,
+  mergeAllPets,
+  mergePets,
+} from './game/progression';
 import { stickFromDrag } from './game/joystick';
 import { ROOMS, locationLabel, roomCenterZ, tryUnlockNext } from './game/map';
 import { hatchPet, RARITY_LABEL, SPECIES_LABEL, tryEquip, tryUnequip } from './game/pets';
@@ -40,6 +49,9 @@ declare global {
     teleport: (x: number, z: number) => void;
     modelsLoaded: () => number;
     syncPets: () => void;
+    debugGolden: () => boolean;
+    debugFrenzy: () => void;
+    primeImmortal: () => void;
   };
 }
 }
@@ -69,6 +81,7 @@ world.syncAxe(state.axeTier);
 world.syncPets(state.pets, state.equipped);
 world.syncGates(state.unlockedRoomIndex);
 world.syncWorkers(state.workers, state.unlockedRoomIndex);
+world.syncImmortal(state.immortalTier);
 
 let boost = false;
 let chopPointer: number | null = null;
@@ -85,6 +98,8 @@ let saveAcc = 0;
 let sheetAcc = 0;
 let workerFloat = 0;
 let chops = 0;
+let frenzyCharge = 0;
+let frenzyLeft = 0;
 let toastTimer = 0;
 let bannerTimer = 0;
 let fightExit = 0;
@@ -217,38 +232,59 @@ function updateFloaters(dt: number): void {
 
 function chop(tree: TreeSnapshot): void {
   const crit = Math.random() < critChanceOf(state, boost);
-  const wood = woodGained(state, tree.yield, crit);
+  const frenzy = frenzyLeft > 0;
+  const golden = world.isGolden(tree.id);
+  const wood = eventWood(woodGained(state, tree.yield, crit), { golden, frenzy });
   const damage = bossDamage(state, crit);
   const result = world.damageTree(tree.id, damage);
   if (result === 'none') return;
   grantWood(state, wood);
   world.triggerHeroSwing();
-  world.slash(tree.x, tree.kind === 'immortal' ? 2.1 : 1.35, tree.z, crit);
+  world.slash(tree.x, tree.kind === 'immortal' ? 2.1 : 1.35, tree.z, crit || frenzy);
   world.burst(tree.x, tree.kind === 'immortal' ? 1.8 : 1.15, tree.z, tree.kind, result === 'felled' ? 24 : 14);
   const focus = world.focusOf(tree.id);
   spawnFloater(
     { x: focus.x, y: focus.y, z: focus.z },
     crit ? `CRIT! +${formatNumber(wood)}` : `+${formatNumber(wood)}`,
-    crit,
+    crit || golden,
   );
   if (crit) world.addShake(0.4);
   playSfx(crit ? 'crit' : 'chop');
   if (crit) haptic(12);
   chops += 1;
+  if (frenzyLeft <= 0) {
+    const step = addFrenzyChop(frenzyCharge);
+    frenzyCharge = step.charge;
+    if (step.started) {
+      frenzyLeft = FRENZY_SECONDS;
+      hideHint();
+      playSfx('frenzy');
+      haptic([12, 24, 12]);
+      toast('FRENZY 3×');
+    }
+  }
   if (result === 'felled') {
-    const bonus = woodGained(state, tree.yield, false) * 5;
+    const bonus = eventWood(woodGained(state, tree.yield, false) * 5, { golden, frenzy });
     grantWood(state, bonus);
     spawnFloater({ x: tree.x, y: 2.6, z: tree.z }, `FELLED +${formatNumber(bonus)}`, true);
     world.addShake(0.55);
     playSfx('fell');
     haptic([10, 28, 14]);
   } else if (result === 'phase') {
-    const bonus = woodGained(state, tree.yield, false) * 4;
-    grantWood(state, bonus);
-    spawnFloater({ x: tree.x, y: 4.2, z: tree.z }, `BURST +${formatNumber(bonus)}`, true);
-    world.addShake(0.65);
-    playSfx('burst');
-    haptic(18);
+    const reward = claimImmortalMilestone(state);
+    world.syncImmortal(state.immortalTier);
+    world.burst(tree.x, 3.2, tree.z, 'immortal', 36);
+    world.addShake(0.8);
+    playSfx('milestone');
+    haptic([16, 30, 16, 30]);
+    spawnFloater(
+      { x: tree.x, y: 4.4, z: tree.z },
+      `TIER ${reward.tier} +${formatNumber(reward.cores)} cores`,
+      true,
+    );
+    toast(
+      `Immortal Tier ${reward.tier} cleared · +${formatNumber(reward.cores)} cores · +${formatNumber(reward.wood)} wood · bonus ${Math.round(reward.bonus * 100)}%`,
+    );
   }
 }
 
@@ -262,7 +298,7 @@ function setFightMode(on: boolean): void {
 
 function startFight(index: number): void {
   const boss = BOSSES[index];
-  if (!boss || fight) return;
+  if (!boss || fight || !bossUnlocked(state, index)) return;
   fight = { index, hp: boss.hp, max: boss.hp, time: BOSS_DURATION, cd: 0, burst: 0, resolved: false };
   fightExit = 0;
   world.enterBoss(index);
@@ -329,7 +365,7 @@ function updateFight(dt: number): void {
   }
   fight.time -= dt;
   fight.burst = Math.max(0, fight.burst - dt);
-  const interval = 1 / chopsPerSecond(state, false);
+  const interval = 1 / chopsPerSecond(state, false, frenzyLeft > 0);
   fight.cd -= dt;
   let guard = 0;
   while (fight.cd <= 0 && fight.hp > 0 && guard < 5) {
@@ -419,6 +455,25 @@ function handle(act: string): void {
       hatchFanfare(pet.rarity);
       note = `${SPECIES_LABEL[pet.species]} hatched`;
     }
+  } else if (act === 'merge-all' || act.startsWith('merge:')) {
+    const results =
+      act === 'merge-all'
+        ? mergeAllPets(state)
+        : (() => {
+            const [, species, rarity] = act.split(':');
+            const one = mergePets(state, species as GameState['pets'][number]['species'], rarity as GameState['pets'][number]['rarity']);
+            return one ? [one] : [];
+          })();
+    if (results.length) {
+      world.syncPets(state.pets, state.equipped);
+      const last = results[results.length - 1].pet;
+      note =
+        results.length === 1
+          ? `Merged into ${RARITY_LABEL[last.rarity]} ${SPECIES_LABEL[last.species]}!`
+          : `Merged ${results.length} times · ${RARITY_LABEL[last.rarity]} ${SPECIES_LABEL[last.species]}!`;
+      playSfx('merge');
+      haptic([10, 24, 14]);
+    } else note = 'Need 3 of the same pet';
   } else if (act.startsWith('equip:')) {
     const id = act.slice(6);
     note = tryEquip(state, id) ? 'Pet equipped' : 'Pet slots are full';
@@ -671,6 +726,12 @@ window.__TIMBER__ = {
   pos: () => world.forestPosition(),
   teleport: (x: number, z: number) => world.teleport(x, z, 0),
   syncPets: () => world.syncPets(state.pets, state.equipped),
+  debugGolden: () => world.forceGolden(),
+  debugFrenzy: () => {
+    frenzyLeft = FRENZY_SECONDS;
+    frenzyCharge = 0;
+  },
+  primeImmortal: () => world.primeImmortal(),
 };
 
 let last = performance.now();
@@ -684,7 +745,7 @@ function frame(now: number): void {
     if (moved) hideHint();
     const tree = world.closestTree();
     if (tree) {
-      const interval = 1 / chopsPerSecond(state, boost);
+      const interval = 1 / chopsPerSecond(state, boost, frenzyLeft > 0);
       swingCd -= dt;
       let guard = 0;
       while (swingCd <= 0 && guard < 6) {
@@ -719,6 +780,17 @@ function frame(now: number): void {
     updateBossHud();
   }
   setText('#loc-name', locationLabel(fight ? null : world.currentRoom()));
+
+  if (frenzyLeft > 0) frenzyLeft = Math.max(0, frenzyLeft - dt);
+  world.setFrenzy(frenzyLeft > 0);
+  const frenzyFill = document.querySelector('#frenzy-fill') as HTMLElement | null;
+  const frenzyPill = document.querySelector('#frenzy-pill') as HTMLElement | null;
+  document.querySelector('#app')?.classList.toggle('frenzy', frenzyLeft > 0);
+  if (frenzyFill) frenzyFill.style.transform = `scaleX(${frenzyLeft > 0 ? 1 : frenzyCharge})`;
+  if (frenzyPill) {
+    frenzyPill.hidden = frenzyLeft <= 0;
+    if (frenzyLeft > 0) frenzyPill.textContent = `FRENZY 3× · ${Math.ceil(frenzyLeft)}s`;
+  }
 
   world.update(dt);
   world.render();

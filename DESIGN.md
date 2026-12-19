@@ -22,11 +22,14 @@ Portrait lumberjack tycoon. Walk a sunlit low-poly island, chop groves, hatch fl
 ## Strike formula
 
 ```
-strike = strength × axeMultiplier × yield × petWood × petDamage × (1 + 0.25 × globalWoodRank)
+strike = strength × axeMultiplier × yield × petWood × petDamage × (1 + 0.25 × globalWoodRank) × immortalBonus
 crit strike = strike × (2 + 0.28 × critPowerLevel)
 crit chance = min(0.85, 5% + 1.2% × critLevel + 3% × autoCrit + pet crit + boost)
-chops/sec = (1.2 + 0.11 × swingLevel) × (1 + 0.08 × fasterSwing) × (2.2 if boosting)
+chops/sec = (1.2 + 0.11 × swingLevel) × (1 + 0.08 × fasterSwing) × (2.2 if boosting) × (1.35 in Frenzy)
+immortal bonus = 1 + 0.10 × milestones cleared
 ```
+
+Golden trees multiply wood by 5 and Frenzy multiplies wood by 3. Those two stack on top of the strike. The immortal bonus is inside the strike, so it also raises boss damage.
 
 Equipped pets multiply. Pets past the slot cap are ignored. Default slots: 3. Extra Pet Slot adds up to 3 more (costs 4, 9, 16 crystals).
 
@@ -58,7 +61,7 @@ The location pill under the HUD opens the World Map. From there you can teleport
 | Ancient Oak | 10 | 3200 | Thick trunks, richer wood |
 | Golden Birch | 22 | 16000 | Shimmering gold canopy |
 | Crystal Redwood | 50 | 64000 | Cyan and violet crystal bark |
-| The Immortal Tree | 8 | 1800 per phase | Never falls. Every hit pays. Emptying a phase refills it and dumps a burst bonus |
+| The Immortal Tree | 8 | 1800 × 2.8^(tier−1) | Never falls. Emptying a tier pays the milestone and starts the next tier |
 
 Felling a normal tree pays 5× a non-crit hit and knocks it over until it regrows.
 
@@ -71,15 +74,33 @@ Felling a normal tree pays 5× a non-crit hit and knocks it over until it regrow
 
 Species lean on the roll: Forest Slime (wood), Moss Golem (damage), Ember Fox (crit), Crystal Owl (balanced), Astral Drake (mythic all-rounder). Rarity sets the size of the bonus; species flavors it. Equipped pets bob in formation behind the lumberjack.
 
+Three pets of the same species and rarity merge into one pet of the next rarity (Common → Rare → Epic → Legendary → Mythic) with that tier's stronger wood, power, and crit stats. Mythic is the ceiling. Merge All walks every ready stack and cascades, so nine commons become one epic. If a fused pet was equipped, the new pet takes its slot. The Merge and Merge All buttons use `touch-action: none`.
+
 ## Bosses
 
-| Boss | HP | Base cores |
-| --- | --- | --- |
-| Moss Guardian | 800 | 8 |
-| Ironbark Golem | 22,000 | 26 |
-| Crystal Warden | 280,000 | 80 |
+One boss per stage. A boss is fightable when that stage is open, or when the previous boss has been defeated at least once. Rebirth closes the gates again, but boss win counts stay, so a cleared chain stays open.
 
-A win pays base cores plus 1 core per 5 seconds left on the clock. The live fight uses real crits; `resolveBossFight` is the deterministic version of that reward (DPS × time + burst taps). A fresh lumberjack can fell the Moss Guardian and afford the Iron axe.
+| Stage | Boss | HP | Base cores |
+| --- | --- | --- | --- |
+| 1 Pinewood Valley | Moss Guardian | 800 | 8 |
+| 2 Autumn Oakwoods | Ironbark Golem | 22,000 | 26 |
+| 3 Golden Birch Highlands | Gilded Staglord | 280,000 | 90 |
+| 4 Redstone Canyon | Canyon Titan | 4.8M | 320 |
+| 5 Frostbark Tundra | Frostfang Yeti | 85M | 1,200 |
+| 6 Magma Ashlands | Magma Behemoth | 1.6B | 4,800 |
+| 7 Astral Sanctum | Astral Warden | 42B | 18,000 |
+
+Each boss is a tinted CC0 silhouette (orc, golem, skeleton, yeti, dragon, ghost) scaled a little larger as the stages climb. A win pays base cores plus 1 core per 5 seconds left on the clock. Stages 4–7 pay enough cores to fund the high axe tiers and crystal eggs. The live fight uses real crits; `resolveBossFight` is the deterministic version of that reward. A fresh lumberjack can fell the Moss Guardian and afford the Iron axe.
+
+## Golden trees and Frenzy
+
+While you are in a room (or the hub), a random living tree turns golden every 35–55 seconds. It glows, throws sparks, and wears a `GOLDEN ×5` badge. Every hit on it pays 5× wood, and the fell bonus is 5× as well.
+
+Every successful chop fills a thin Frenzy bar by the Chop button (28 chops to full). At 100% the bar triggers 15 seconds of Frenzy: 3× wood, +35% swing speed, a gold edge on the screen, brighter slashes, and a `FRENZY 3× · 12s` countdown. The meter does not fill during Frenzy. Golden and Frenzy multiply together.
+
+## Immortal Tree milestones
+
+The Immortal Tree in Hub Plaza has uncapped tiers. Tier 1 is 1,800 HP. Each later tier is ×2.8 HP. Emptying the bar plays a fanfare, bursts the canopy, and pays a milestone: escalating Malachite Cores, a wood jackpot of 12× a normal immortal hit plus 8× more per tier already cleared, and +10% permanent wood (the Immortal Bonus). The bonus stays through rebirth. The tree's label shows the current tier and the next core reward. Old saves start at tier 1 with no bonus.
 
 Axe core costs: Iron 8, Gold 24, Crystal 70, Malachite 180, Astral 460. Multipliers: 1, 2.6, 6.5, 16, 42, 110.
 
@@ -93,7 +114,7 @@ crystals = floor((runWood / 50_000) ^ 0.55 × 3)   // 0 below the threshold, at 
 
 Rebirth resets wood, run wood, strength, swing, crit chance, crit power, and workers.
 
-Rebirth keeps Malachite Cores, axe tier, hatched pets, which pets are equipped, prestige crystals (plus the new mint), skill ranks, lifetime wood, and boss clear counts.
+Rebirth keeps Malachite Cores, axe tier, hatched pets, which pets are equipped, prestige crystals (plus the new mint), skill ranks, lifetime wood, boss clear counts, and the Immortal Tree tier and bonus.
 
 The opening run starts at strength 30 so the first minutes are juicy. Later runs start at `12 + 6 × Starting Strength rank`.
 
@@ -115,8 +136,8 @@ Each worker generates `62%` of active pine DPS (yield 4, including pet, prestige
 ## What this slice leaves out
 
 - Accounts, cloud save, and leaderboards
-- More islands, weather, and a full audio score
+- More islands, weather, and a recorded audio score (chops, merges, frenzy, and milestones use the procedural synth)
 - Weapon skins beyond the six axe tiers
-- Seasonal bosses, trading, and pet fusion
+- Trading and seasonal events
 - Localization and platform achievements
 - Ads, IAP, and any third-party trackers — out on purpose

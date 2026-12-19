@@ -18,10 +18,16 @@ export const AXE_TIERS = [
   { id: 'astral', name: 'Astral', multiplier: 110, coreCost: 460 },
 ] as const;
 
+export const FRENZY_SWING_MULT = 1.35;
+
 export const BOSSES = [
-  { id: 'moss', name: 'Moss Guardian', zone: 'Zone I', hp: 800, cores: 8 },
-  { id: 'ironbark', name: 'Ironbark Golem', zone: 'Zone II', hp: 22000, cores: 26 },
-  { id: 'crystal', name: 'Crystal Warden', zone: 'Zone III', hp: 280000, cores: 80 },
+  { id: 'moss', name: 'Moss Guardian', zone: 'Pinewood Valley', stage: 1, hp: 800, cores: 8 },
+  { id: 'ironbark', name: 'Ironbark Golem', zone: 'Autumn Oakwoods', stage: 2, hp: 22_000, cores: 26 },
+  { id: 'staglord', name: 'Gilded Staglord', zone: 'Golden Birch Highlands', stage: 3, hp: 280_000, cores: 90 },
+  { id: 'canyon', name: 'Canyon Titan', zone: 'Redstone Canyon', stage: 4, hp: 4_800_000, cores: 320 },
+  { id: 'frostfang', name: 'Frostfang Yeti', zone: 'Frostbark Tundra', stage: 5, hp: 85_000_000, cores: 1_200 },
+  { id: 'magma', name: 'Magma Behemoth', zone: 'Magma Ashlands', stage: 6, hp: 1_600_000_000, cores: 4_800 },
+  { id: 'astral', name: 'Astral Warden', zone: 'Astral Sanctum', stage: 7, hp: 42_000_000_000, cores: 18_000 },
 ] as const;
 
 export const TREE_STATS: Record<
@@ -104,10 +110,10 @@ export function prestigeFactor(state: GameState): number {
   return 1 + state.skills.woodMult * 0.25;
 }
 
-export function chopsPerSecond(state: GameState, boost = false): number {
+export function chopsPerSecond(state: GameState, boost = false, frenzy = false): number {
   const base = 1.2 + state.swingLevel * 0.11;
   const prestige = 1 + state.skills.swing * 0.08;
-  const rate = base * prestige;
+  const rate = base * prestige * (frenzy ? FRENZY_SWING_MULT : 1);
   return Math.max(0.3, boost ? rate * 2.2 : rate);
 }
 
@@ -131,7 +137,8 @@ export function strikeValue(state: GameState, yieldMult: number, isCrit: boolean
     yieldMult *
     mods.wood *
     mods.damage *
-    prestigeFactor(state);
+    prestigeFactor(state) *
+    (1 + Math.max(0, state.immortalBonus || 0));
   if (isCrit) value *= critMultiplier(state);
   if (!Number.isFinite(value) || value < 0) return 0;
   return value;

@@ -12,7 +12,10 @@ export type SfxName =
   | 'boss'
   | 'burst'
   | 'victory'
-  | 'prestige';
+  | 'prestige'
+  | 'frenzy'
+  | 'merge'
+  | 'milestone';
 
 type AudioCtor = typeof AudioContext;
 
@@ -198,6 +201,19 @@ export function playSfx(name: SfxName): void {
         tone(audio, 'sine', 220, 0.7, 0.04, 0, 440);
         tone(audio, 'sine', 330, 0.7, 0.03, 0.08, 660);
         tone(audio, 'triangle', 554, 0.55, 0.025, 0.2);
+        break;
+      case 'frenzy':
+        tone(audio, 'sawtooth', 220, 0.18, 0.04, 0, 660);
+        tone(audio, 'triangle', 440, 0.22, 0.045, 0.04, 880);
+        tone(audio, 'sine', 880, 0.16, 0.03, 0.1);
+        break;
+      case 'merge':
+        [392, 523, 659, 784, 1046].forEach((freq, i) => tone(audio, 'triangle', freq, 0.14, 0.04, i * 0.06));
+        break;
+      case 'milestone':
+        tone(audio, 'sine', 196, 0.45, 0.04, 0, 392);
+        tone(audio, 'triangle', 523, 0.32, 0.04, 0.08);
+        tone(audio, 'sine', 784, 0.36, 0.035, 0.16, 1174);
         break;
       default:
         break;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TREE_STATS } from '../game/balance';
+import { immortalCores, immortalMaxHp, nextGoldenDelay } from '../game/progression';
 import { MOVE_SPEED } from '../game/joystick';
 import { formatNumber } from '../game/format';
 import { ROOM_HALF, ROOM_LENGTH, ROOMS, gateZ, roomCenterZ, roomIndexAt } from '../game/map';
@@ -207,43 +208,54 @@ function islandGeometry(radius = 20, segments = 40, rings = 7): THREE.BufferGeom
   return geo;
 }
 
+function paintLabelCanvas(canvas: HTMLCanvasElement, text: string, tint: string): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const x = 8;
+  const y = 20;
+  const w = 496;
+  const h = 88;
+  const r = 36;
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(14, 20, 30, 0.8)';
+  ctx.fill();
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = tint;
+  ctx.stroke();
+  const size = text.length > 28 ? 30 : text.length > 18 ? 36 : 44;
+  ctx.font = `700 ${size}px Trebuchet MS, sans-serif`;
+  ctx.fillStyle = '#fff8ee';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 256, 64);
+}
+
 function makeLabel(text: string, tint: string): THREE.Mesh {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 128;
-  const ctx = canvas.getContext('2d');
-  const material = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false });
-  if (ctx) {
-    ctx.clearRect(0, 0, 512, 128);
-    const x = 8;
-    const y = 20;
-    const w = 496;
-    const h = 88;
-    const r = 36;
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(14, 20, 30, 0.8)';
-    ctx.fill();
-    ctx.lineWidth = 8;
-    ctx.strokeStyle = tint;
-    ctx.stroke();
-    const size = text.length > 20 ? 36 : 48;
-    ctx.font = `700 ${size}px Trebuchet MS, sans-serif`;
-    ctx.fillStyle = '#fff8ee';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, 256, 64);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    material.map = tex;
-  }
+  paintLabelCanvas(canvas, text, tint);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const material = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.85), material);
+  mesh.userData.labelCanvas = canvas;
   return mesh;
+}
+
+function repaintLabel(mesh: THREE.Mesh, text: string, tint: string): void {
+  const canvas = mesh.userData.labelCanvas as HTMLCanvasElement | undefined;
+  if (!canvas) return;
+  paintLabelCanvas(canvas, text, tint);
+  const mat = mesh.material as THREE.MeshBasicMaterial;
+  if (mat.map) mat.map.needsUpdate = true;
 }
 
 export class World {
@@ -303,6 +315,13 @@ export class World {
   private shake = 0;
   private bossWobble = 0;
   private activeBoss = 0;
+  private frenzy = false;
+  private goldenId: string | null = null;
+  private goldenIn = nextGoldenDelay();
+  private goldenBadge: THREE.Mesh | null = null;
+  private goldenSparks: THREE.Mesh[] = [];
+  private goldenSaved: { mat: THREE.MeshStandardMaterial; emissive: number; intensity: number }[] = [];
+  private immortalLabel: THREE.Mesh | null = null;
   private homeX = 0;
   private homeZ = 1.7;
   private homeRot = 0;
@@ -724,6 +743,13 @@ export class World {
         respawnTime: stats.respawn,
         roomIndex: null,
       });
+      if (stats.immortal) {
+        const label = makeLabel(this.immortalCaption(1), '#ffd56a');
+        label.position.set(0, 5.6, 0);
+        model.group.add(label);
+        this.billboards.push(label);
+        this.immortalLabel = label;
+      }
     });
   }
 
@@ -1054,7 +1080,7 @@ export class World {
       pillar.castShadow = true;
       this.arena.add(pillar);
     }
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 7; i++) {
       const boss = createWorldBoss(this.library, i);
       this.bossMixers.push(boss.mixer);
       boss.group.position.set(0, 0, -2.1);
@@ -1226,6 +1252,138 @@ export class World {
     }
   }
 
+  setFrenzy(on: boolean): void {
+    this.frenzy = on;
+  }
+
+  isGolden(id: string): boolean {
+    return this.goldenId === id;
+  }
+
+  forceGolden(): boolean {
+    this.clearGolden();
+    const pool = this.eligibleTrees();
+    if (!pool.length) return false;
+    this.applyGolden(pool[0]);
+    return true;
+  }
+
+  syncImmortal(tier: number): void {
+    const tree = this.trees.find((item) => item.immortal);
+    if (!tree) return;
+    const hp = immortalMaxHp(tier);
+    tree.maxHp = hp;
+    tree.hp = hp;
+    if (this.immortalLabel) repaintLabel(this.immortalLabel, this.immortalCaption(tier), '#ffd56a');
+  }
+
+  primeImmortal(): void {
+    const tree = this.trees.find((item) => item.immortal);
+    if (tree) tree.hp = 1;
+  }
+
+  private immortalCaption(tier: number): string {
+    return `Tier ${tier} · next ${formatNumber(immortalCores(tier))} cores`;
+  }
+
+  private eligibleTrees(): TreeActor[] {
+    const room = this.currentRoom();
+    return this.trees.filter((tree) => {
+      if (!tree.alive || tree.immortal) return false;
+      if (tree.roomGroup && !tree.roomGroup.visible) return false;
+      if (room == null) return tree.roomIndex == null;
+      return tree.roomIndex === room;
+    });
+  }
+
+  private applyGolden(tree: TreeActor): void {
+    this.goldenId = tree.id;
+    tree.group.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const raw of mats) {
+        const mat = raw as THREE.MeshStandardMaterial;
+        if (!mat?.emissive) continue;
+        this.goldenSaved.push({ mat, emissive: mat.emissive.getHex(), intensity: mat.emissiveIntensity || 0 });
+        mat.emissive.setHex(0xffc44a);
+      }
+    });
+    const badge = makeLabel('GOLDEN ×5', '#ffd56a');
+    badge.position.set(tree.x, 3.35, tree.z);
+    badge.scale.setScalar(0.82);
+    this.forest.add(badge);
+    this.billboards.push(badge);
+    this.goldenBadge = badge;
+    const sparkGeo = new THREE.SphereGeometry(0.07, 5, 4);
+    for (let i = 0; i < 7; i++) {
+      const spark = new THREE.Mesh(
+        sparkGeo,
+        new THREE.MeshBasicMaterial({ color: 0xfff1a8, transparent: true, opacity: 0.9, depthWrite: false }),
+      );
+      spark.userData.phase = i * 0.9;
+      tree.group.add(spark);
+      this.goldenSparks.push(spark);
+    }
+  }
+
+  private clearGolden(): void {
+    for (const saved of this.goldenSaved) {
+      saved.mat.emissive.setHex(saved.emissive);
+      saved.mat.emissiveIntensity = saved.intensity;
+    }
+    this.goldenSaved.length = 0;
+    if (this.goldenBadge) {
+      const index = this.billboards.indexOf(this.goldenBadge);
+      if (index >= 0) this.billboards.splice(index, 1);
+      this.goldenBadge.removeFromParent();
+      const mat = this.goldenBadge.material as THREE.MeshBasicMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+      this.goldenBadge = null;
+    }
+    for (const spark of this.goldenSparks) {
+      spark.removeFromParent();
+      (spark.material as THREE.Material).dispose();
+    }
+    this.goldenSparks.length = 0;
+    this.goldenId = null;
+    this.goldenIn = nextGoldenDelay();
+  }
+
+  private tickGolden(dt: number): void {
+    if (this.mode !== 'forest') return;
+    if (this.goldenId) {
+      const tree = this.trees.find((item) => item.id === this.goldenId);
+      const room = this.currentRoom();
+      const stillHere =
+        tree &&
+        tree.alive &&
+        (room == null ? tree.roomIndex == null : tree.roomIndex === room) &&
+        (!tree.roomGroup || tree.roomGroup.visible);
+      if (!stillHere) {
+        this.clearGolden();
+        return;
+      }
+      const glow = 0.55 + Math.sin(this.time * 6) * 0.4;
+      for (const saved of this.goldenSaved) saved.mat.emissiveIntensity = glow;
+      this.goldenSparks.forEach((spark, i) => {
+        const phase = (spark.userData.phase as number) + this.time * 1.6;
+        spark.position.set(Math.cos(phase) * (0.7 + i * 0.05), 1.3 + Math.sin(phase * 1.7) * 0.85, Math.sin(phase) * 0.7);
+      });
+      return;
+    }
+    this.goldenIn -= dt;
+    if (this.goldenIn > 0) return;
+    const pool = this.eligibleTrees();
+    if (!pool.length) {
+      this.goldenIn = 6;
+      return;
+    }
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    this.applyGolden(pick);
+  }
+
   slash(x: number, y: number, z: number, crit: boolean): void {
     const slot = this.slashPool.find((item) => item.life <= 0) ?? this.slashPool[0];
     if (!slot) return;
@@ -1238,7 +1396,7 @@ export class World {
     slot.mesh.rotation.set(-0.55, this.hero.group.rotation.y + 0.2, crit ? 0.85 : 0.55);
     slot.mesh.scale.setScalar(crit ? 1.25 : 0.95);
     const mat = slot.mesh.material as THREE.MeshBasicMaterial;
-    mat.color.setHex(crit ? 0xffe08a : 0xfff6e8);
+    mat.color.setHex(this.frenzy ? 0xffd15c : crit ? 0xffe08a : 0xfff6e8);
     mat.opacity = crit ? 0.95 : 0.8;
   }
 
@@ -1467,6 +1625,7 @@ export class World {
     for (const mixer of this.bossMixers) mixer?.update(dt);
     this.moving = false;
     if (this.mode === 'forest') {
+      this.tickGolden(dt);
       const mood = this.biomeMood();
       this.fogTarget.setHex(mood.fog);
       this.forestFog.color.lerp(this.fogTarget, 1 - Math.exp(-dt * 2.2));
@@ -1654,7 +1813,7 @@ export class World {
     return {
       id: tree.id,
       kind: tree.kind,
-      name: TREE_STATS[tree.kind].name,
+      name: this.goldenId === tree.id ? `Golden ${TREE_STATS[tree.kind].name}` : TREE_STATS[tree.kind].name,
       x: tree.x,
       z: tree.z,
       hp: Math.max(0, tree.hp),

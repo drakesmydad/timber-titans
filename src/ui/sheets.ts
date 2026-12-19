@@ -22,8 +22,9 @@ import {
 } from '../game/balance';
 import { autoUpgradeUnlocked, canAffordAutoUpgrade } from '../game/autoUpgrade';
 import { formatNumber } from '../game/format';
-import { ROOMS, STAGES, roomByIndex } from '../game/map';
+import { bossUnlocked, mergeStacks } from '../game/progression';
 import { RARITY_LABEL, SPECIES_LABEL } from '../game/pets';
+import { ROOMS, STAGES, roomByIndex } from '../game/map';
 import type { GameState, Rarity, SheetId, SkillId } from '../game/types';
 
 const RARITY_RANK: Record<Rarity, number> = {
@@ -127,21 +128,42 @@ function renderPets(state: GameState): string {
         <strong>Crystal Egg</strong><small>${formatNumber(coreCost)} cores</small>
       </button>
     </div>
-    <p class="lede">${slots} equip slots · hatched pets stay with you through rebirth.</p>
+    <p class="lede">${slots} equip slots · hatched pets stay with you through rebirth. 3 of a kind merge into the next rarity.</p>
+    ${mergeButtons(state)}
     <div class="stack">${list}</div>`;
+}
+
+function mergeButtons(state: GameState): string {
+  const stacks = mergeStacks(state);
+  const all = stacks.length
+    ? `<button type="button" class="merge-all" data-act="merge-all">Merge All</button>`
+    : `<button type="button" class="merge-all" data-act="merge-all" disabled>Merge All</button>`;
+  const rows = stacks
+    .map(
+      (stack) =>
+        `<button type="button" class="merge" data-act="merge:${stack.species}:${stack.rarity}">Merge ${SPECIES_LABEL[stack.species]} · ${RARITY_LABEL[stack.rarity]} ×${stack.count}</button>`,
+    )
+    .join('');
+  return `<div class="merge-box">${all}${rows}</div>`;
 }
 
 function renderBosses(state: GameState): string {
   const dps = playerDps(state, 1);
-  return `<p class="lede">30-second arena. Auto-attacks plus a Burst tap. Wins pay Malachite Cores for axe evolutions. Your power is ${formatNumber(dps)}/s.</p>
+  return `<p class="lede">One boss for each stage. Fight any boss from a stage you have opened, or the next one after a win. Your power is ${formatNumber(dps)}/s.</p>
     <div class="stack">
       ${BOSSES.map((boss, index) => {
+        const open = bossUnlocked(state, index);
         const secs = dps > 0 ? boss.hp / dps : Infinity;
-        const odds = secs <= BOSS_DURATION ? `Clear in ~${Math.ceil(secs)}s` : 'Long odds — upgrade first';
+        const odds = !open
+          ? 'Locked until this stage or the previous win'
+          : secs <= BOSS_DURATION
+            ? `Clear in ~${Math.ceil(secs)}s`
+            : 'Long odds — upgrade first';
+        const beaten = state.bossesBeaten[index] ?? 0;
         return `<article class="boss-card">
-          <header><strong>${boss.name}</strong><small>${boss.zone} · HP ${formatNumber(boss.hp)}</small></header>
-          <p>${odds} · reward ${formatNumber(boss.cores)}+ cores · beaten ${formatNumber(state.bossesBeaten[index])}</p>
-          <button type="button" data-act="fight-${index}">Fight</button>
+          <header><strong>${boss.stage}. ${boss.name}</strong><small>${boss.zone} · HP ${formatNumber(boss.hp)}</small></header>
+          <p>${odds} · reward ${formatNumber(boss.cores)}+ cores · beaten ${formatNumber(beaten)}</p>
+          <button type="button" data-act="fight-${index}" ${open ? '' : 'disabled'}>${open ? 'Fight' : 'Locked'}</button>
         </article>`;
       }).join('')}
     </div>`;

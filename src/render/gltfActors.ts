@@ -312,35 +312,74 @@ export function createWorldPet(library: ModelLibrary, species: Species): { group
   return { group };
 }
 
+const BOSS_LOOK: { key: string; tint: number; height: number }[] = [
+  { key: 'orc', tint: 0x3ea85a, height: 2.5 },
+  { key: 'golem', tint: 0xb07a3a, height: 2.85 },
+  { key: 'skeleton', tint: 0xf0c44a, height: 2.95 },
+  { key: 'golem', tint: 0xe15a48, height: 3.45 },
+  { key: 'yeti', tint: 0xb9e6ff, height: 3.15 },
+  { key: 'dragon', tint: 0xff5a22, height: 3.25 },
+  { key: 'ghost', tint: 0xc084fc, height: 3.05 },
+];
+
+function containsSkinned(root: THREE.Object3D): boolean {
+  let skinned = false;
+  root.traverse((obj) => {
+    if ((obj as THREE.SkinnedMesh).isSkinnedMesh) skinned = true;
+  });
+  return skinned;
+}
+
+function tintBoss(root: THREE.Object3D, tint: number): THREE.MeshStandardMaterial[] {
+  const materials: THREE.MeshStandardMaterial[] = [];
+  const color = new THREE.Color(tint);
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.frustumCulled = false;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const raw of mats) {
+      const mat = raw as THREE.MeshStandardMaterial;
+      if (!mat?.emissive || !mat.color) continue;
+      mat.emissive.copy(color);
+      mat.emissiveIntensity = Math.max(mat.emissiveIntensity || 0, 0.38);
+      const lum = mat.color.r * 0.2126 + mat.color.g * 0.7152 + mat.color.b * 0.0722;
+      if (!mat.map && lum < 0.2) mat.color.lerp(color, 0.72);
+      mat.side = THREE.DoubleSide;
+      materials.push(mat);
+    }
+  });
+  return materials;
+}
+
 export function createWorldBoss(
   library: ModelLibrary,
   index: number,
 ): { group: THREE.Group; materials: THREE.MeshStandardMaterial[]; mixer?: THREE.AnimationMixer } {
-  const key = index === 0 ? 'orc' : index === 1 ? 'yeti' : 'ghost';
-  const cloned = cloneModel(library, key);
-  if (!cloned) return createBoss(index);
+  const look = BOSS_LOOK[index] ?? BOSS_LOOK[0];
+  const cloned = cloneModel(library, look.key);
+  if (!cloned) {
+    const fallback = createBoss(Math.min(index, 2));
+    fallback.group.scale.setScalar(look.height / 2.6);
+    return { group: fallback.group, materials: fallback.materials };
+  }
+  let visual: THREE.Object3D = cloned;
+  if (containsSkinned(cloned)) {
+    const baked = bakeStaticMesh(cloned);
+    if (baked.children.length > 0) visual = baked;
+  }
   const group = new THREE.Group();
-  fitModel(cloned, index === 2 ? 2.8 : 2.6);
-  cloned.rotation.y = Math.PI;
-  group.add(cloned);
-  const materials: THREE.MeshStandardMaterial[] = [];
-  cloned.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    for (const raw of mats) {
-      const mat = raw as THREE.MeshStandardMaterial;
-      if (mat?.emissive) {
-        mat.emissive.setHex(index === 0 ? 0x1b5e20 : index === 1 ? 0x88aacc : 0x67e8f9);
-        mat.emissiveIntensity = 0.25;
-        materials.push(mat);
-      }
-    }
-  });
-  const mixer = new THREE.AnimationMixer(cloned);
-  const clips = modelAnimations(library, key);
-  const idle = clips.find((clip) => /idle/i.test(clip.name)) ?? clips[0];
-  if (idle) mixer.clipAction(idle).play();
+  fitModel(visual, look.height);
+  const materials = tintBoss(visual, look.tint);
+  visual.rotation.y = Math.PI;
+  group.add(visual);
+  let mixer: THREE.AnimationMixer | undefined;
+  if (visual === cloned) {
+    mixer = new THREE.AnimationMixer(cloned);
+    const clips = modelAnimations(library, look.key);
+    const idle = clips.find((clip) => /idle|flying|static/i.test(clip.name)) ?? clips[0];
+    if (idle) mixer.clipAction(idle).play();
+  }
   return { group, materials, mixer };
 }
 

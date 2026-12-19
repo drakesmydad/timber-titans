@@ -47,7 +47,11 @@ export interface GameState {
   pets: Pet[];
   equipped: string[];
   skills: Skills;
-  bossesBeaten: [number, number, number];
+  bossesBeaten: number[];
+  /** Current Immortal Tree tier. 1 on a fresh or legacy save. */
+  immortalTier: number;
+  /** Permanent wood multiplier bonus from immortal milestones. 0.1 per clear. */
+  immortalBonus: number;
   heroX: number;
   heroZ: number;
   heroRot: number;

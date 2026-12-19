@@ -51,7 +51,7 @@ describe('save and load', () => {
     expect(loaded.state.axeTier).toBe(2);
     expect(loaded.state.equipped).toEqual(['pet-1']);
     expect(loaded.state.skills.woodMult).toBe(2);
-    expect(loaded.state.bossesBeaten).toEqual([1, 0, 2]);
+    expect(loaded.state.bossesBeaten).toEqual([1, 0, 2, 0, 0, 0, 0]);
     expect(loaded.state.heroZ).toBe(-2);
   });
 
@@ -90,5 +90,43 @@ describe('save and load', () => {
     const loaded = loadGame(store, 50);
     expect(loaded.found).toBe(true);
     expect(loaded.state.pets).toEqual([]);
+  });
+
+  it('keeps a stage 7 save and pads the older 3-boss record', () => {
+    const wood = 302 * 1e24;
+    const store = memory();
+    store.setItem(
+      SAVE_KEY,
+      JSON.stringify({
+        v: 1,
+        savedAt: 50,
+        state: {
+          wood,
+          malachite: 88,
+          prestigeCrystals: 14,
+          lifetimeWood: wood,
+          runWood: wood,
+          strength: 400,
+          swingLevel: 12,
+          axeTier: 4,
+          unlockedRoomIndex: 20,
+          bossesBeaten: [3, 1, 0],
+          pets: [{ id: 'pet-9', species: 'owl', rarity: 'legendary', woodMult: 2.2, damageMult: 2, critAdd: 0.05 }],
+          equipped: ['pet-9'],
+          skills: { woodMult: 2, petSlot: 1, autoUpgrade: 1 },
+        },
+      }),
+    );
+    const loaded = loadGame(store, 50);
+    expect(loaded.found).toBe(true);
+    expect(loaded.state.wood).toBe(wood);
+    expect(loaded.state.unlockedRoomIndex).toBe(20);
+    expect(loaded.state.prestigeCrystals).toBe(14);
+    expect(loaded.state.pets).toHaveLength(1);
+    expect(loaded.state.equipped).toEqual(['pet-9']);
+    expect(loaded.state.skills.autoUpgrade).toBe(1);
+    expect(loaded.state.bossesBeaten).toEqual([3, 1, 0, 0, 0, 0, 0]);
+    expect(loaded.state.immortalTier).toBe(1);
+    expect(loaded.state.immortalBonus).toBe(0);
   });
 });
