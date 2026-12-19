@@ -17,6 +17,7 @@ import {
   type Rig,
   type SwingState,
 } from './models';
+import { textures, type GroundKind } from './textures';
 
 const CAM_BACK = 9.2;
 const CAM_SIDE = 2.4;
@@ -78,11 +79,16 @@ interface TreeActor {
   respawnIn: number;
   fell: number;
   wobble: number;
+  flash: number;
+  leanX: number;
+  leanZ: number;
   grow: number;
   baseScale: number;
   group: THREE.Group;
+  canopy: THREE.Group;
   spin: THREE.Object3D[];
   pulse: THREE.MeshStandardMaterial[];
+  flashMats: THREE.MeshStandardMaterial[];
   roomGroup: THREE.Object3D | null;
   respawnTime: number;
   roomIndex: number | null;
@@ -100,6 +106,19 @@ interface Chip {
   v: THREE.Vector3;
   life: number;
   max: number;
+  spin: number;
+}
+
+interface Slash {
+  mesh: THREE.Mesh;
+  life: number;
+  max: number;
+}
+
+interface Ambient {
+  mesh: THREE.Mesh;
+  phase: number;
+  speed: number;
 }
 
 export interface TreeSnapshot {
@@ -122,6 +141,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 function islandGeometry(radius = 20, segments = 40, rings = 7): THREE.BufferGeometry {
   const positions: number[] = [];
   const colors: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
   const rows: number[][] = [];
   const grassA = new THREE.Color(0x8ed85f);
@@ -139,6 +159,7 @@ function islandGeometry(radius = 20, segments = 40, rings = 7): THREE.BufferGeom
     tmp.copy(grassA).lerp(grassB, n);
     if (r > 0.88) tmp.lerp(sand, Math.min(1, (r - 0.88) / 0.14));
     colors.push(tmp.r, tmp.g, tmp.b);
+    uvs.push(x / (radius * 2) + 0.5, z / (radius * 2) + 0.5);
     return index;
   };
 
@@ -168,6 +189,7 @@ function islandGeometry(radius = 20, segments = 40, rings = 7): THREE.BufferGeom
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -222,7 +244,13 @@ export class World {
   private readonly sky: THREE.Mesh;
   private readonly hemi: THREE.HemisphereLight;
   private readonly sun: THREE.DirectionalLight;
-  private readonly forestFog = new THREE.Fog(0xc7e6f8, 28, 110);
+  private readonly forestFog = new THREE.FogExp2(0xc7e6f8, 0.0065);
+  private readonly fogTarget = new THREE.Color(0xc7e6f8);
+  private readonly rim: THREE.DirectionalLight;
+  private slashPool: Slash[] = [];
+  private ambient: Ambient[] = [];
+  private ambientKind: GroundKind = 'hub';
+  private arenaRune: THREE.MeshStandardMaterial | null = null;
   private readonly gates: { index: number; z: number; blocked: boolean; barrier: THREE.Mesh }[] = [];
   private unlockedNorth = roomCenterZ(0) - ROOM_HALF + 1.2;
   private workerRoom = -1;
@@ -283,10 +311,10 @@ export class World {
     this.scene.add(this.arena);
     this.arena.visible = false;
 
-    this.hemi = new THREE.HemisphereLight(0xfff4dd, 0x6fbf62, 0.7);
+    this.hemi = new THREE.HemisphereLight(0xffe2b0, 0x6fbf62, 0.78);
     this.scene.add(this.hemi);
-    this.sun = new THREE.DirectionalLight(0xfff1d0, 2.15);
-    this.sun.position.set(14, 22, 8);
+    this.sun = new THREE.DirectionalLight(0xffc27a, 2.25);
+    this.sun.position.set(16, 20, 10);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(1024, 1024);
     this.sun.shadow.camera.near = 2;
@@ -298,14 +326,17 @@ export class World {
     this.sun.shadow.bias = -0.0008;
     this.sun.shadow.normalBias = 0.04;
     this.scene.add(this.sun);
-    this.scene.add(new THREE.AmbientLight(0xfff6ea, 0.28));
+    this.rim = new THREE.DirectionalLight(0xb9d7ff, 0.55);
+    this.rim.position.set(-12, 8, -14);
+    this.scene.add(this.rim);
+    this.scene.add(new THREE.AmbientLight(0xfff0dc, 0.22));
 
     const skyGeo = new THREE.SphereGeometry(78, 18, 12);
     const skyPos = skyGeo.attributes.position;
     const skyColors = new Float32Array(skyPos.count * 3);
-    const top = new THREE.Color(0x3e97dc);
-    const mid = new THREE.Color(0xb7e4fb);
-    const hor = new THREE.Color(0xffe6c2);
+    const top = new THREE.Color(0x3a7ec8);
+    const mid = new THREE.Color(0xf0c48a);
+    const hor = new THREE.Color(0xffd7a0);
     const col = new THREE.Color();
     for (let i = 0; i < skyPos.count; i++) {
       const y = skyPos.getY(i) / 78;
@@ -353,16 +384,21 @@ export class World {
     this.forest.add(this.marker);
 
     const chipGeo = new THREE.OctahedronGeometry(0.09, 0);
-    for (let i = 0; i < 72; i++) {
+    const splinterGeo = new THREE.BoxGeometry(0.05, 0.16, 0.04);
+    const leafGeo = new THREE.SphereGeometry(0.07, 5, 4);
+    for (let i = 0; i < 96; i++) {
+      const geo = i % 3 === 0 ? splinterGeo : i % 3 === 1 ? leafGeo : chipGeo;
       const mesh = new THREE.Mesh(
-        chipGeo,
+        geo,
         new THREE.MeshStandardMaterial({ color: 0xf2d2a2, flatShading: true, roughness: 0.55, emissive: 0x000000 }),
       );
       mesh.visible = false;
       mesh.castShadow = false;
       this.scene.add(mesh);
-      this.chips.push({ mesh, v: new THREE.Vector3(), life: 0, max: 1 });
+      this.chips.push({ mesh, v: new THREE.Vector3(), life: 0, max: 1, spin: 4 + (i % 5) });
     }
+    this.buildSlashes();
+    this.buildAmbient();
 
     this.buildArena();
     this.camera.position.set(start.x + CAM_SIDE, CAM_HEIGHT, start.z + CAM_BACK);
@@ -397,6 +433,7 @@ export class World {
     const island = new THREE.Mesh(
       islandGeometry(),
       new THREE.MeshStandardMaterial({
+        map: textures().ground.hub,
         vertexColors: true,
         roughness: 0.92,
         metalness: 0,
@@ -409,7 +446,7 @@ export class World {
 
     const cliff = new THREE.Mesh(
       new THREE.CylinderGeometry(19.4, 15.2, 2.3, 40, 1, true),
-      surface(0xc6a36e, { rough: 0.95 }),
+      surface(0xffffff, { rough: 0.95, map: textures().cliff }),
     );
     cliff.position.y = -1.25;
     this.forest.add(cliff);
@@ -424,8 +461,8 @@ export class World {
   }
 
   private buildDressing(): void {
-    const stone = surface(0x9aa4af, { rough: 0.9, metal: 0.04 });
-    const wood = surface(0x8a5a32, { rough: 0.84 });
+    const stone = surface(0xffffff, { rough: 0.9, metal: 0.04, map: textures().stone });
+    const wood = surface(0xffffff, { rough: 0.84, map: textures().timber });
       const routes: [number, number][][] = [
       [
         [0, 13.2],
@@ -483,7 +520,7 @@ export class World {
       }
     }
 
-    const postMat = surface(0x6b442c, { rough: 0.88 });
+    const postMat = surface(0xffffff, { rough: 0.88, map: textures().timber });
     for (const side of [-1, 1]) {
       for (let i = 0; i < 6; i++) {
         const z = -1 + i * 1.5;
@@ -511,7 +548,7 @@ export class World {
       this.forest.add(flower);
     }
 
-    const rockMat = surface(0x8e99a4, { rough: 0.95 });
+    const rockMat = surface(0x8e99a4, { rough: 0.95, map: textures().stone });
     const rocks: [number, number, number][] = [
       [13.2, 6.4, 0.45],
       [-13.4, 8.2, 0.55],
@@ -548,6 +585,8 @@ export class World {
       this.billboards.push(label);
       this.forest.add(group);
     }
+
+    this.dressCourtyard();
 
     const cloudMat = surface(0xfffaf7, { rough: 1, metal: 0 });
     for (let i = 0; i < 6; i++) {
@@ -592,11 +631,16 @@ export class World {
         respawnIn: 0,
         fell: 0,
         wobble: 0,
+        flash: 0,
+        leanX: 0,
+        leanZ: 0,
         grow: 0,
         baseScale: spot.scale,
         group: model.group,
+        canopy: model.canopy,
         spin: model.spin,
         pulse: model.pulse,
+        flashMats: model.flash,
         roomGroup: null,
         respawnTime: stats.respawn,
         roomIndex: null,
@@ -605,8 +649,8 @@ export class World {
   }
 
   private buildNorthRoad(): void {
-    const stone = surface(0x9aa4af, { rough: 0.9, metal: 0.04 });
-    const rail = surface(0x6b442c, { rough: 0.88 });
+    const stone = surface(0xffffff, { rough: 0.9, metal: 0.04, map: textures().stone });
+    const rail = surface(0xffffff, { rough: 0.88, map: textures().timber });
     for (let z = -8; z >= gateZ(0) + 1; z -= 1.3) {
       const slab = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.08, 1.05), stone);
       slab.position.set(0, 0.05, z);
@@ -636,14 +680,15 @@ export class World {
       const group = new THREE.Group();
       const cz = roomCenterZ(room.index);
       group.position.set(0, 0, cz);
+      const groundMap = textures().ground[room.kind];
       const ground = new THREE.Mesh(
         new THREE.BoxGeometry(16.4, 0.45, ROOM_LENGTH),
-        surface(room.ground, { rough: 0.92 }),
+        surface(0xffffff, { rough: 0.92, map: groundMap }),
       );
       ground.position.y = -0.18;
       ground.receiveShadow = true;
       group.add(ground);
-      const wallMat = surface(room.ground, { rough: 0.95 });
+      const wallMat = surface(0xffffff, { rough: 0.95, map: groundMap });
       for (const side of [-1, 1]) {
         const wall = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.5, ROOM_LENGTH), wallMat);
         wall.position.set(side * 8.1, 0.7, 0);
@@ -661,7 +706,7 @@ export class World {
           group.add(north);
         }
       }
-      const stone = surface(0xb7c0c8, { rough: 0.85 });
+      const stone = surface(0xffffff, { rough: 0.85, map: textures().stone });
       for (let i = -3; i <= 3; i++) {
         const slab = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.06, 0.9), stone);
         slab.position.set(0, 0.06, i * 3.2);
@@ -669,7 +714,12 @@ export class World {
         group.add(slab);
       }
       const accent = Number.parseInt(room.accent.slice(1), 16);
-      const glow = surface(accent, { emissive: accent, ei: room.stagePortal ? 0.95 : 0.7, rough: 0.35 });
+      const glow = surface(accent, {
+        emissive: accent,
+        ei: room.stagePortal ? 0.95 : 0.7,
+        rough: 0.35,
+        map: textures().timber,
+      });
       const pillarH = room.stagePortal ? 3.3 : 2.4;
       for (const side of [-1, 1]) {
         const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, pillarH, 6), glow);
@@ -692,7 +742,7 @@ export class World {
       this.billboards.push(badge);
       const barrier = new THREE.Mesh(
         new THREE.BoxGeometry(3.1, 2.3, 0.35),
-        surface(0x1c2430, { emissive: accent, ei: 0.35, rough: 0.5 }),
+        surface(0x1c2430, { emissive: accent, ei: 0.35, rough: 0.5, map: textures().rune }),
       );
       barrier.position.set(0, 1.15, ROOM_HALF - 0.2);
       barrier.visible = room.index > 0;
@@ -717,11 +767,16 @@ export class World {
           respawnIn: 0,
           fell: 0,
           wobble: 0,
+          flash: 0,
+          leanX: 0,
+          leanZ: 0,
           grow: 0,
           baseScale: room.scale,
           group: model.group,
+          canopy: model.canopy,
           spin: model.spin,
           pulse: model.pulse,
+          flashMats: model.flash,
           roomGroup: group,
           respawnTime: 6.5,
           roomIndex: room.index,
@@ -732,11 +787,96 @@ export class World {
     }
   }
 
+  private dressCourtyard(): void {
+    const wood = surface(0xffffff, { rough: 0.86, map: textures().timber });
+    const glow = surface(0xffd27a, { emissive: 0xffb020, ei: 0.85, rough: 0.3 });
+    const crystal = surface(0x9af0ff, { emissive: 0x22d3ee, ei: 0.7, rough: 0.2 });
+    const spots: [number, number][] = [
+      [9.4, 8.2],
+      [-9.6, 7.4],
+      [10.2, -4.8],
+      [-10.4, -5.2],
+      [3.4, 11.2],
+      [-3.6, 11.4],
+    ];
+    for (const [x, z] of spots) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 1.35, 6), wood);
+      post.position.set(x, 0.68, z);
+      post.castShadow = true;
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), glow);
+      lamp.position.set(x, 1.42, z);
+      this.forest.add(post, lamp);
+    }
+    for (const [x, z] of [
+      [11.6, 1.4],
+      [-11.8, 2.2],
+      [8.8, -11.2],
+      [-8.4, -11.6],
+    ] as [number, number][]) {
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), crystal);
+      gem.position.set(x, 0.32, z);
+      gem.castShadow = true;
+      this.forest.add(gem);
+    }
+  }
+
+  private buildSlashes(): void {
+    const geo = new THREE.TorusGeometry(0.72, 0.055, 6, 18, Math.PI * 0.95);
+    for (let i = 0; i < 6; i++) {
+      const mesh = new THREE.Mesh(
+        geo,
+        new THREE.MeshBasicMaterial({
+          color: 0xfff6e8,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        }),
+      );
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.slashPool.push({ mesh, life: 0, max: 1 });
+    }
+  }
+
+  private buildAmbient(): void {
+    const geo = new THREE.SphereGeometry(0.045, 5, 4);
+    for (let i = 0; i < 36; i++) {
+      const mesh = new THREE.Mesh(
+        geo,
+        new THREE.MeshBasicMaterial({ color: 0xfff1c0, transparent: true, opacity: 0.7, depthWrite: false }),
+      );
+      mesh.position.set((Math.random() - 0.5) * 14, 0.6 + Math.random() * 3.2, (Math.random() - 0.5) * 14);
+      this.forest.add(mesh);
+      this.ambient.push({ mesh, phase: Math.random() * 6, speed: 0.4 + Math.random() * 0.6 });
+    }
+  }
+
+  private biomeMood(): { fog: number; particle: number; density: number } {
+    const room = roomIndexAt(this.hero.group.position.z);
+    if (room == null) return { fog: 0xc7e6f8, particle: 0xfff1c0, density: 0.006 };
+    const kind = ROOMS[room].kind;
+    if (kind === 'oak') return { fog: 0xd7a066, particle: 0xe08a3a, density: 0.0072 };
+    if (kind === 'birch') return { fog: 0xead89a, particle: 0xffe08a, density: 0.007 };
+    if (kind === 'redwood') return { fog: 0xc47868, particle: 0xe07060, density: 0.0076 };
+    if (kind === 'frost') return { fog: 0xd5e7f2, particle: 0xffffff, density: 0.008 };
+    if (kind === 'ember') return { fog: 0x4a2830, particle: 0xff6a2a, density: 0.009 };
+    if (kind === 'astral') return { fog: 0x3a2a68, particle: 0xc084fc, density: 0.008 };
+    return { fog: 0xb7e0c4, particle: 0xd8f0a0, density: 0.0064 };
+  }
+
   private buildArena(): void {
-    const floor = new THREE.Mesh(
-      new THREE.CylinderGeometry(6.4, 6.8, 0.45, 8),
-      surface(0x3a3358, { emissive: 0x241a40, ei: 0.35, rough: 0.7 }),
-    );
+    this.arenaRune = new THREE.MeshStandardMaterial({
+      color: 0x2c2438,
+      map: textures().rune,
+      emissive: 0xff6b82,
+      emissiveMap: textures().rune,
+      emissiveIntensity: 0.7,
+      roughness: 0.62,
+      metalness: 0.08,
+      flatShading: true,
+    });
+    const floor = new THREE.Mesh(new THREE.CylinderGeometry(6.4, 6.8, 0.45, 24), this.arenaRune);
     floor.position.y = -0.05;
     floor.receiveShadow = true;
     this.arena.add(floor);
@@ -750,8 +890,8 @@ export class World {
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
       const pillar = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.28, 0.34, 2.4, 5),
-        surface(0x6d648c, { rough: 0.8 }),
+        new THREE.CylinderGeometry(0.28, 0.34, 2.4, 6),
+        surface(0xffffff, { rough: 0.8, map: textures().stone }),
       );
       pillar.position.set(Math.cos(a) * 5.3, 1.2, Math.sin(a) * 5.3);
       pillar.castShadow = true;
@@ -876,6 +1016,12 @@ export class World {
     const tree = this.trees.find((item) => item.id === id);
     if (!tree || !tree.alive || !(amount > 0)) return 'none';
     tree.wobble = 1;
+    tree.flash = 1;
+    const dx = tree.x - this.hero.group.position.x;
+    const dz = tree.z - this.hero.group.position.z;
+    const len = Math.hypot(dx, dz) || 1;
+    tree.leanX = dx / len;
+    tree.leanZ = dz / len;
     if (tree.immortal) {
       tree.hp -= amount;
       if (tree.hp <= 0) {
@@ -895,25 +1041,47 @@ export class World {
     return 'hit';
   }
 
-  burst(x: number, y: number, z: number, kind: TreeKind): void {
+  burst(x: number, y: number, z: number, kind: TreeKind, count = 14): void {
     const colors = CHIP_COLORS[kind];
     let spawned = 0;
     for (const chip of this.chips) {
       if (chip.life > 0) continue;
-      chip.life = 0.48 + Math.random() * 0.3;
+      chip.life = 0.52 + Math.random() * 0.38;
       chip.max = chip.life;
       chip.mesh.visible = true;
-      chip.mesh.position.set(x + (Math.random() - 0.5) * 0.5, y, z + (Math.random() - 0.5) * 0.5);
-      chip.v.set((Math.random() - 0.5) * 4.4, 3.1 + Math.random() * 2.6, (Math.random() - 0.5) * 4.4);
+      chip.mesh.position.set(x + (Math.random() - 0.5) * 0.55, y, z + (Math.random() - 0.5) * 0.55);
+      const dirX = this.hero.group.position.x - x;
+      const dirZ = this.hero.group.position.z - z;
+      chip.v.set(
+        -dirX * 0.35 + (Math.random() - 0.5) * 4.6,
+        3.2 + Math.random() * 2.8,
+        -dirZ * 0.35 + (Math.random() - 0.5) * 4.6,
+      );
       const color = colors[spawned % colors.length];
       const mat = chip.mesh.material as THREE.MeshStandardMaterial;
       mat.color.setHex(color);
       mat.emissive.setHex(color);
       mat.emissiveIntensity = 0.28;
-      chip.mesh.scale.setScalar(0.65 + Math.random() * 0.9);
+      chip.mesh.scale.set(0.7 + Math.random() * 0.8, 0.45 + Math.random() * 0.7, 0.7 + Math.random() * 0.8);
       spawned += 1;
-      if (spawned >= 12) break;
+      if (spawned >= count) break;
     }
+  }
+
+  slash(x: number, y: number, z: number, crit: boolean): void {
+    const slot = this.slashPool.find((item) => item.life <= 0) ?? this.slashPool[0];
+    if (!slot) return;
+    slot.life = crit ? 0.42 : 0.32;
+    slot.max = slot.life;
+    slot.mesh.visible = true;
+    const hx = this.hero.group.position.x;
+    const hz = this.hero.group.position.z;
+    slot.mesh.position.set(x * 0.72 + hx * 0.28, y, z * 0.72 + hz * 0.28);
+    slot.mesh.rotation.set(-0.55, this.hero.group.rotation.y + 0.2, crit ? 0.85 : 0.55);
+    slot.mesh.scale.setScalar(crit ? 1.25 : 0.95);
+    const mat = slot.mesh.material as THREE.MeshBasicMaterial;
+    mat.color.setHex(crit ? 0xffe08a : 0xfff6e8);
+    mat.opacity = crit ? 0.95 : 0.8;
   }
 
   focusOf(id: string): THREE.Vector3 {
@@ -946,12 +1114,28 @@ export class World {
       if (!pet) continue;
       const mesh = createPet(pet.species);
       const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(0.28, 0.035, 4, 12),
-        new THREE.MeshBasicMaterial({ color: RARITY_COLOR[pet.rarity] }),
+        new THREE.TorusGeometry(0.32, 0.04, 6, 16),
+        new THREE.MeshBasicMaterial({
+          color: RARITY_COLOR[pet.rarity],
+          transparent: true,
+          opacity: 0.85,
+        }),
       );
       ring.rotation.x = Math.PI / 2;
-      ring.position.y = 0.04;
+      ring.position.y = 0.02;
       mesh.add(ring);
+      const halo = new THREE.Mesh(
+        new THREE.CircleGeometry(0.3, 16),
+        new THREE.MeshBasicMaterial({
+          color: RARITY_COLOR[pet.rarity],
+          transparent: true,
+          opacity: 0.22,
+          depthWrite: false,
+        }),
+      );
+      halo.rotation.x = -Math.PI / 2;
+      halo.position.y = 0.01;
+      mesh.add(halo);
       mesh.scale.setScalar(1.7);
       mesh.position.copy(this.hero.group.position);
       this.scene.add(mesh);
@@ -1021,10 +1205,10 @@ export class World {
     this.sky.visible = true;
     this.scene.background = null;
     this.scene.fog = this.forestFog;
-    this.hemi.intensity = 0.7;
-    this.hemi.color.set(0xfff4dd);
-    this.sun.intensity = 2.15;
-    this.sun.color.set(0xfff1d0);
+    this.hemi.intensity = 0.78;
+    this.hemi.color.set(0xffe2b0);
+    this.sun.intensity = 2.25;
+    this.sun.color.set(0xffc27a);
     this.hero.group.position.set(this.homeX, 0, this.homeZ);
     this.hero.group.rotation.y = this.homeRot;
   }
@@ -1101,6 +1285,25 @@ export class World {
     this.time += dt;
     stepRig(this.hero, dt, this.moving, this.heroSwing, this.heroPhase);
     this.moving = false;
+    if (this.mode === 'forest') {
+      const mood = this.biomeMood();
+      this.fogTarget.setHex(mood.fog);
+      this.forestFog.color.lerp(this.fogTarget, 1 - Math.exp(-dt * 2.2));
+      this.forestFog.density += (mood.density - this.forestFog.density) * (1 - Math.exp(-dt * 2.2));
+      const room = roomIndexAt(this.hero.group.position.z);
+      const kind: GroundKind = room == null ? 'hub' : ROOMS[room].kind;
+      if (kind !== this.ambientKind) this.ambientKind = kind;
+      for (const mote of this.ambient) {
+        const mat = mote.mesh.material as THREE.MeshBasicMaterial;
+        mat.color.setHex(mood.particle);
+        mote.phase += dt * mote.speed;
+        mote.mesh.position.x = this.hero.group.position.x + Math.sin(mote.phase * 0.7) * 6.5;
+        mote.mesh.position.z = this.hero.group.position.z + Math.cos(mote.phase * 0.55) * 6.5;
+        const rise = kind === 'ember' ? 1 : kind === 'frost' || kind === 'oak' ? -1 : 0.25;
+        mote.mesh.position.y = 0.5 + ((mote.phase * rise + mote.speed) % 3.4 + 3.4) % 3.4;
+        mote.mesh.rotation.z += dt * (kind === 'oak' ? 2.4 : 0.6);
+      }
+    }
 
     const rot = this.hero.group.rotation.y;
     const hx = this.hero.group.position.x;
@@ -1109,10 +1312,12 @@ export class World {
     const backZ = Math.cos(rot);
     const sideX = Math.cos(rot);
     const sideZ = -Math.sin(rot);
+    const side = this.mode === 'boss' ? 0.35 : CAM_SIDE;
+    const back = this.mode === 'boss' ? 10.4 : CAM_BACK;
     this.camDesired.set(
-      hx + backX * CAM_BACK + sideX * CAM_SIDE,
-      CAM_HEIGHT + (this.mode === 'boss' ? -0.4 : 0),
-      hz + backZ * CAM_BACK + sideZ * CAM_SIDE,
+      hx + backX * back + sideX * side,
+      CAM_HEIGHT + (this.mode === 'boss' ? 0.3 : 0),
+      hz + backZ * back + sideZ * side,
     );
     this.camera.position.lerp(this.camDesired, 1 - Math.exp(-dt * 5));
     if (this.shake > 0) {
@@ -1149,10 +1354,20 @@ export class World {
       for (const piece of tree.spin) piece.rotation.y += dt * (tree.kind === 'immortal' ? 0.6 : 1.1);
       const pulse = 0.45 + Math.sin(this.time * 2 + tree.x) * 0.2;
       for (const material of tree.pulse) material.emissiveIntensity = pulse;
+      tree.canopy.rotation.z = Math.sin(this.time * 1.3 + tree.x) * 0.045;
+      tree.canopy.rotation.x = Math.cos(this.time * 1.1 + tree.z) * 0.03;
+      if (tree.flash > 0) {
+        tree.flash = Math.max(0, tree.flash - dt * 4.5);
+        for (const material of tree.flashMats) {
+          material.emissiveIntensity = 0.15 + tree.flash * 1.4;
+        }
+      }
       if (tree.fell > 0) {
-        tree.fell = Math.min(1, tree.fell + dt * 1.15);
-        tree.group.rotation.z = tree.fell * 1.3;
-        tree.group.position.y = -tree.fell * 0.75;
+        tree.fell = Math.min(1, tree.fell + dt * 2.35);
+        tree.group.rotation.z = tree.fell * 1.35;
+        tree.group.position.y = -tree.fell * 0.55;
+        const pop = 1 - tree.fell * 0.35;
+        tree.group.scale.setScalar(tree.baseScale * pop);
         tree.respawnIn -= dt;
         if (tree.respawnIn <= 0) {
           tree.alive = true;
@@ -1163,19 +1378,22 @@ export class World {
           tree.group.position.y = 0;
         }
       } else if (tree.wobble > 0.01) {
-        tree.wobble = Math.max(0, tree.wobble - dt * 2.6);
+        tree.wobble = Math.max(0, tree.wobble - dt * 2.8);
         const w = tree.wobble;
-        const squash = 1 + Math.sin(w * 26) * 0.09 * w;
-        tree.group.scale.set(tree.baseScale * squash, tree.baseScale * (1 - w * 0.14), tree.baseScale * squash);
-        tree.group.rotation.z = Math.sin(w * 24) * 0.09 * w;
+        const squash = 1 + Math.sin(w * 26) * 0.1 * w;
+        tree.group.scale.set(tree.baseScale * squash, tree.baseScale * (1 - w * 0.16), tree.baseScale * squash);
+        tree.group.rotation.z = tree.leanX * w * 0.18;
+        tree.group.rotation.x = -tree.leanZ * w * 0.16;
       } else if (tree.grow > 0) {
         tree.grow = Math.max(0, tree.grow - dt);
         const s = tree.baseScale * (1 - (tree.grow / 0.4) * 0.75);
         tree.group.scale.setScalar(Math.max(0.05, s));
         tree.group.rotation.z = 0;
+        tree.group.rotation.x = 0;
       } else {
         tree.group.scale.setScalar(tree.baseScale);
         tree.group.rotation.z *= 0.8;
+        tree.group.rotation.x *= 0.8;
       }
     }
 
@@ -1199,20 +1417,48 @@ export class World {
       chip.life -= dt;
       chip.v.y -= 11 * dt;
       chip.mesh.position.addScaledVector(chip.v, dt);
-      chip.mesh.rotation.x += dt * 6;
-      chip.mesh.rotation.y += dt * 4;
-      chip.mesh.scale.setScalar(Math.max(0.05, chip.life / chip.max));
-      if (chip.life <= 0) chip.mesh.visible = false;
+      chip.mesh.rotation.x += dt * chip.spin;
+      chip.mesh.rotation.y += dt * chip.spin * 0.7;
+      chip.mesh.rotation.z += dt * chip.spin * 0.4;
+      const fade = Math.max(0.05, chip.life / chip.max);
+      chip.mesh.scale.multiplyScalar(0.98);
+      if (chip.mesh.position.y < 0.04) {
+        chip.mesh.position.y = 0.04;
+        chip.v.y *= -0.25;
+        chip.v.x *= 0.7;
+        chip.v.z *= 0.7;
+      }
+      if (chip.life <= 0 || fade < 0.06) {
+        chip.life = 0;
+        chip.mesh.visible = false;
+      }
+    }
+
+    for (const slash of this.slashPool) {
+      if (slash.life <= 0) continue;
+      slash.life -= dt;
+      const t = Math.max(0, slash.life / slash.max);
+      const mat = slash.mesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = t * 0.9;
+      slash.mesh.rotation.z += dt * 8;
+      slash.mesh.scale.multiplyScalar(1 + dt * 1.4);
+      if (slash.life <= 0) slash.mesh.visible = false;
     }
 
     if (this.mode === 'boss') {
       const boss = this.bosses[this.activeBoss];
+      if (this.arenaRune) this.arenaRune.emissiveIntensity = 0.35 + Math.sin(this.time * 3.2) * 0.25;
       if (boss && this.bossWobble > 0) {
         this.bossWobble = Math.max(0, this.bossWobble - dt * 2.4);
         const w = this.bossWobble;
-        boss.scale.setScalar(1 + Math.sin(w * 30) * 0.06 * w);
+        boss.scale.set(1 + Math.sin(w * 30) * 0.07 * w, 1 - w * 0.08, 1 + Math.sin(w * 30) * 0.07 * w);
+        boss.rotation.z = Math.sin(w * 22) * 0.08 * w;
       } else if (boss) {
-        boss.position.y = Math.sin(this.time * 1.6) * 0.06;
+        const breath = 1 + Math.sin(this.time * 1.8) * 0.035;
+        const stomp = Math.max(0, Math.sin(this.time * 1.8)) * 0.05;
+        boss.scale.set(breath, 1 / breath, breath);
+        boss.position.y = stomp;
+        boss.rotation.z *= 0.8;
       }
     }
   }

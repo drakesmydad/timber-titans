@@ -4,8 +4,9 @@ Timber Titans is an original prototype. Nothing here is ripped from Fortnite, Lu
 
 ## Art
 
-- All 3D forms are procedural meshes built in Three.js: boxes, cones, icosahedra, octahedra, toruses, and a generated island grid. No downloaded models, textures, or sprite sheets.
-- Tree, hero, pet, boss, cloud, and prop materials are flat-shaded colors chosen for this project.
+- All 3D forms are original procedural meshes built in Three.js: capsules, spheres, cones, icosahedra, octahedra, toruses, and a generated island grid. No downloaded models.
+- Ground, bark, canopy, cobblestone, timber, plaid, and rune maps are painted at startup onto HTML canvases and reused as `CanvasTexture`s. No downloaded textures or sprite sheets.
+- Tree, hero, pet, boss, cloud, and prop materials combine those original maps with flat-shaded colors chosen for this project.
 - HUD, dock, and sheet icons are hand-written SVG (wood ring, malachite gem, prestige crystal, bolt, axe, egg, helm, shrine arrow). They are not from an icon font or a commercial pack.
 - UI type is the device stack (`Avenir Next`, `Segoe UI`, `Trebuchet MS`). No webfonts are downloaded.
 

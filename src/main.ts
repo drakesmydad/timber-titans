@@ -233,7 +233,8 @@ function chop(tree: TreeSnapshot): void {
   if (result === 'none') return;
   grantWood(state, wood);
   world.triggerHeroSwing();
-  world.burst(tree.x, tree.kind === 'immortal' ? 1.8 : 1.15, tree.z, tree.kind);
+  world.slash(tree.x, tree.kind === 'immortal' ? 2.1 : 1.35, tree.z, crit);
+  world.burst(tree.x, tree.kind === 'immortal' ? 1.8 : 1.15, tree.z, tree.kind, result === 'felled' ? 24 : 14);
   const focus = world.focusOf(tree.id);
   spawnFloater(
     { x: focus.x, y: focus.y, z: focus.z },
@@ -247,6 +248,7 @@ function chop(tree: TreeSnapshot): void {
     const bonus = woodGained(state, tree.yield, false) * 5;
     grantWood(state, bonus);
     spawnFloater({ x: tree.x, y: 2.6, z: tree.z }, `FELLED +${formatNumber(bonus)}`, true);
+    world.addShake(0.55);
   } else if (result === 'phase') {
     const bonus = woodGained(state, tree.yield, false) * 4;
     grantWood(state, bonus);
@@ -301,6 +303,8 @@ function burstSkill(): void {
   world.bossReact();
   world.addShake(0.7);
   world.triggerHeroSwing();
+  world.slash(0.2, 1.9, -1.2, true);
+  world.burst(0.2, 1.7, -1.2, 'oak', 18);
   blip(true);
   spawnFloater(world.bossAnchor(), `BURST ${formatNumber(total)}`, true);
   if (fight.hp <= 0) finishFight(true);
@@ -338,9 +342,13 @@ function updateFight(dt: number): void {
     fight.hp -= damage;
     world.triggerHeroSwing();
     world.bossReact();
+    world.slash(0.2, 1.9, -1.2, crit);
     world.burst(0.2, 1.7, -1.2, 'oak');
     spawnFloater(world.bossAnchor(), crit ? `CRIT! ${formatNumber(damage)}` : formatNumber(damage), crit);
-    if (crit) blip(true);
+    if (crit) {
+      blip(true);
+      world.addShake(0.35);
+    }
   }
   if (fight.hp <= 0) finishFight(true);
   else if (fight.time <= 0) finishFight(false);
@@ -440,7 +448,8 @@ function handle(act: string): void {
       world.syncGates(state.unlockedRoomIndex);
       world.syncWorkers(state.workers, state.unlockedRoomIndex);
       const gateZPos = roomCenterZ(next.index) + 14 - 0.2;
-      world.burst(0, 1.4, gateZPos, next.kind);
+      world.burst(0, 1.4, gateZPos, next.kind, 20);
+      world.addShake(0.45);
       note = `${next.name} is open`;
     } else note = 'Need more wood';
   } else if (act === 'tp-hub') {

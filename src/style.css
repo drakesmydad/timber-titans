@@ -88,12 +88,20 @@ button {
   color: #fff6d8;
   text-shadow: 0 2px 0 #5a3518, 0 0 10px rgba(0, 0, 0, 0.45);
   white-space: nowrap;
-  transform: translate(-50%, -120%);
+  transform: translate(-50%, -120%) scale(0.4);
+  animation: floater-pop 0.28s cubic-bezier(0.2, 1.4, 0.3, 1) forwards;
 }
 
 .floater.crit {
   color: #ffe14a;
-  font-size: 22px;
+  font-size: 24px;
+  text-shadow: 0 2px 0 #8a5a00, 0 0 14px rgba(255, 200, 60, 0.7);
+}
+
+@keyframes floater-pop {
+  0% { transform: translate(-50%, -120%) scale(0.35); }
+  70% { transform: translate(-50%, -128%) scale(1.18); }
+  100% { transform: translate(-50%, -120%) scale(1); }
 }
 
 #target { display: flex; flex-direction: column; align-items: flex-start; }
