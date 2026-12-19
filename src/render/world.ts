@@ -69,12 +69,12 @@ const RARITY_COLOR: Record<Pet['rarity'], number> = {
 };
 
 const FORMATION: [number, number][] = [
-  [-1.25, 0.15],
-  [1.25, 0.15],
-  [0, 1.15],
-  [-1.7, 1.05],
-  [1.7, 1.05],
-  [0, 1.9],
+  [-0.72, 0.55],
+  [0.78, 0.62],
+  [-0.2, 0.95],
+  [-1.05, 0.85],
+  [1.1, 0.9],
+  [0.15, 1.15],
 ];
 
 interface TreeActor {
@@ -256,7 +256,7 @@ export class World {
   private readonly sky: THREE.Mesh;
   private readonly hemi: THREE.HemisphereLight;
   private readonly sun: THREE.DirectionalLight;
-  private readonly forestFog = new THREE.FogExp2(0xc7e6f8, 0.0065);
+  private readonly forestFog = new THREE.FogExp2(0xc7e6f8, 0.0036);
   private readonly fogTarget = new THREE.Color(0xc7e6f8);
   private readonly rim: THREE.DirectionalLight;
   private slashPool: Slash[] = [];
@@ -321,7 +321,7 @@ export class World {
     this.renderer.setClearColor(0x8ec8ef, 1);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMappingExposure = 0.96;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -893,7 +893,7 @@ export class World {
     try {
       const composer = new EffectComposer(this.renderer);
       composer.addPass(new RenderPass(this.scene, this.camera));
-      const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.22, 0.32, 0.94);
+      const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.24, 0.35, 0.99);
       composer.addPass(bloom);
       composer.addPass(new OutputPass());
       this.composer = composer;
@@ -1011,15 +1011,15 @@ export class World {
 
   private biomeMood(): { fog: number; particle: number; density: number } {
     const room = roomIndexAt(this.hero.group.position.z);
-    if (room == null) return { fog: 0xc7e6f8, particle: 0xfff1c0, density: 0.006 };
+    if (room == null) return { fog: 0xc7e6f8, particle: 0xfff1c0, density: 0.0033 };
     const kind = ROOMS[room].kind;
-    if (kind === 'oak') return { fog: 0xd7a066, particle: 0xe08a3a, density: 0.0072 };
-    if (kind === 'birch') return { fog: 0xead89a, particle: 0xffe08a, density: 0.007 };
-    if (kind === 'redwood') return { fog: 0xc47868, particle: 0xe07060, density: 0.0076 };
-    if (kind === 'frost') return { fog: 0xd5e7f2, particle: 0xffffff, density: 0.008 };
-    if (kind === 'ember') return { fog: 0x4a2830, particle: 0xff6a2a, density: 0.009 };
-    if (kind === 'astral') return { fog: 0x3a2a68, particle: 0xc084fc, density: 0.008 };
-    return { fog: 0xb7e0c4, particle: 0xd8f0a0, density: 0.0064 };
+    if (kind === 'oak') return { fog: 0xd7a066, particle: 0xe08a3a, density: 0.004 };
+    if (kind === 'birch') return { fog: 0xead89a, particle: 0xffe08a, density: 0.0038 };
+    if (kind === 'redwood') return { fog: 0xc47868, particle: 0xe07060, density: 0.0042 };
+    if (kind === 'frost') return { fog: 0xd5e7f2, particle: 0xffffff, density: 0.0044 };
+    if (kind === 'ember') return { fog: 0x4a2830, particle: 0xff6a2a, density: 0.005 };
+    if (kind === 'astral') return { fog: 0x3a2a68, particle: 0xc084fc, density: 0.0044 };
+    return { fog: 0xb7e0c4, particle: 0xd8f0a0, density: 0.0035 };
   }
 
   private buildArena(): void {
@@ -1276,7 +1276,7 @@ export class World {
       const mesh = made.group;
       if (made.mixer) this.petMixers.push(made.mixer);
       const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(0.32, 0.04, 6, 16),
+        new THREE.TorusGeometry(0.18, 0.025, 6, 14),
         new THREE.MeshBasicMaterial({
           color: RARITY_COLOR[pet.rarity],
           transparent: true,
@@ -1287,7 +1287,7 @@ export class World {
       ring.position.y = 0.02;
       mesh.add(ring);
       const halo = new THREE.Mesh(
-        new THREE.CircleGeometry(0.3, 16),
+        new THREE.CircleGeometry(0.16, 14),
         new THREE.MeshBasicMaterial({
           color: RARITY_COLOR[pet.rarity],
           transparent: true,
@@ -1298,7 +1298,6 @@ export class World {
       halo.rotation.x = -Math.PI / 2;
       halo.position.y = 0.01;
       mesh.add(halo);
-      mesh.scale.setScalar(1.7);
       mesh.position.copy(this.hero.group.position);
       this.scene.add(mesh);
       this.petMeshes.push(mesh);
@@ -1515,10 +1514,10 @@ export class World {
     for (let i = 0; i < this.petMeshes.length; i++) {
       const slot = FORMATION[i] ?? [0, 2.2];
       this.tmp.set(slot[0], 0, slot[1]).applyQuaternion(this.hero.group.quaternion);
-      const bob = 1.35 + Math.sin(this.time * 2.3 + i * 0.8) * 0.2;
-      this.tmp2.set(hx + this.tmp.x, bob, hz + this.tmp.z);
+      const hop = Math.abs(Math.sin(this.time * 3.2 + i)) * 0.07;
+      this.tmp2.set(hx + this.tmp.x, hop, hz + this.tmp.z);
       this.petMeshes[i].position.lerp(this.tmp2, 1 - Math.exp(-dt * 7));
-      this.petMeshes[i].position.y = bob;
+      this.petMeshes[i].position.y = hop;
       this.petMeshes[i].rotation.y = rot + Math.sin(this.time + i) * 0.1;
     }
 

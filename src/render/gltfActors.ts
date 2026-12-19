@@ -101,16 +101,27 @@ export function createWorldHero(library: ModelLibrary, shirt = 0xc0392b, scale =
   group.add(cloned);
 
   const axe = cloneModel(library, 'axe') ?? new THREE.Group();
-  fitModel(axe, 0.48);
-  const hand = cloned.getObjectByName('Fist.R') ?? cloned.getObjectByName('Hand.R');
+  const hand =
+    cloned.getObjectByName('FistR') ??
+    cloned.getObjectByName('Fist.R') ??
+    cloned.getObjectByName('Hand.R');
   if (hand) {
-    axe.position.set(0, 0.02, 0.04);
-    axe.rotation.set(Math.PI / 2, 0, 0.2);
+    axe.position.set(0.02, 0.06, 0.04);
+    axe.rotation.set(-1.35, 0.55, 2.35);
     hand.add(axe);
   } else {
-    axe.position.set(0.35, 0.9, -0.15);
+    axe.position.set(0.28, 0.95, -0.12);
+    axe.rotation.set(0.2, 0, 0.4);
     group.add(axe);
   }
+  // Fit after parenting so the bone scale is included. Longest edge ≈ torso height.
+  group.updateWorldMatrix(true, true);
+  const axeBox = new THREE.Box3().setFromObject(axe);
+  const axeSize = new THREE.Vector3();
+  axeBox.getSize(axeSize);
+  const longest = Math.max(axeSize.x, axeSize.y, axeSize.z, 0.001);
+  axe.scale.multiplyScalar(0.82 / longest);
+  axe.userData.baseScale = axe.scale.x;
 
   const bladeMat = surface(0xc9854a, { metal: 0.2, rough: 0.45 });
   const mixer = new THREE.AnimationMixer(cloned);
@@ -180,7 +191,9 @@ export function tintAxe(hero: HeroActor, tier: number): void {
       mat.emissiveIntensity = look.ei;
     }
   });
-  hero.axe.scale.setScalar(1 + tier * 0.06);
+  const base = typeof hero.axe.userData.baseScale === 'number' ? hero.axe.userData.baseScale : hero.axe.scale.x;
+  hero.axe.userData.baseScale = base;
+  hero.axe.scale.setScalar(base * (1 + tier * 0.04));
 }
 
 const PET_KEY: Record<Species, string> = {
@@ -196,7 +209,7 @@ export function createWorldPet(library: ModelLibrary, species: Species): { group
   const cloned = cloneModel(library, key);
   if (!cloned) return { group: createPet(species) };
   const group = new THREE.Group();
-  fitModel(cloned, species === 'slime' ? 0.7 : 0.85);
+  fitModel(cloned, 0.72);
   cloned.rotation.y = Math.PI;
   group.add(cloned);
   const mixer = new THREE.AnimationMixer(cloned);
