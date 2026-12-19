@@ -27,7 +27,8 @@ import {
   tryBuyWorker,
   tryEvolveAxe,
 } from './game/state';
-import type { GameState, Pet, SheetId, SkillId } from './game/types';
+import type { GameState, Pet, Rarity, SheetId, SkillId } from './game/types';
+import { bindAudioUnlock, haptic, isMuted, playSfx, toggleMuted } from './audio';
 
 declare global {
   interface Window {
@@ -38,6 +39,7 @@ declare global {
     pos: () => { x: number; z: number; rot: number };
     teleport: (x: number, z: number) => void;
     modelsLoaded: () => number;
+    syncPets: () => void;
   };
 }
 }
@@ -99,28 +101,13 @@ interface Fight {
 
 let fight: Fight | null = null;
 
-let audioCtx: AudioContext | null = null;
-
-function blip(crit: boolean): void {
-  try {
-    const Ctx = window.AudioContext;
-    if (!audioCtx) audioCtx = new Ctx();
-    if (audioCtx.state === 'suspended') void audioCtx.resume();
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = 'triangle';
-    const now = audioCtx.currentTime;
-    osc.frequency.setValueAtTime(crit ? 250 : 146, now);
-    osc.frequency.exponentialRampToValueAtTime(48, now + 0.09);
-    gain.gain.setValueAtTime(0.045, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start(now);
-    osc.stop(now + 0.11);
-  } catch {
-    /* sound is a bonus, never a blocker */
-  }
+function paintMute(): void {
+  const button = document.querySelector('#mute');
+  if (!button) return;
+  const off = isMuted();
+  button.classList.toggle('is-muted', off);
+  button.setAttribute('aria-pressed', off ? 'true' : 'false');
+  button.setAttribute('aria-label', off ? 'Unmute sound' : 'Mute sound');
 }
 
 function toast(text: string): void {
@@ -245,18 +232,23 @@ function chop(tree: TreeSnapshot): void {
     crit,
   );
   if (crit) world.addShake(0.4);
-  blip(crit);
+  playSfx(crit ? 'crit' : 'chop');
+  if (crit) haptic(12);
   chops += 1;
   if (result === 'felled') {
     const bonus = woodGained(state, tree.yield, false) * 5;
     grantWood(state, bonus);
     spawnFloater({ x: tree.x, y: 2.6, z: tree.z }, `FELLED +${formatNumber(bonus)}`, true);
     world.addShake(0.55);
+    playSfx('fell');
+    haptic([10, 28, 14]);
   } else if (result === 'phase') {
     const bonus = woodGained(state, tree.yield, false) * 4;
     grantWood(state, bonus);
     spawnFloater({ x: tree.x, y: 4.2, z: tree.z }, `BURST +${formatNumber(bonus)}`, true);
     world.addShake(0.65);
+    playSfx('burst');
+    haptic(18);
   }
 }
 
@@ -287,7 +279,9 @@ function finishFight(win: boolean): void {
     grantCores(state, cores);
     state.bossesBeaten[fight.index] += 1;
     world.fellBoss();
-    toast(`${boss.name} felled · +${cores} cores`);
+    toast(`${boss.name} felled · +${formatNumber(cores)} cores`);
+    playSfx('victory');
+    haptic([12, 36, 16]);
   } else {
     toast('The forest holds. Sharpen your axe and try again.');
   }
@@ -308,7 +302,8 @@ function burstSkill(): void {
   world.triggerHeroSwing();
   world.slash(0.2, 1.9, -1.2, true);
   world.burst(0.2, 1.7, -1.2, 'oak', 18);
-  blip(true);
+  playSfx('burst');
+  haptic(20);
   spawnFloater(world.bossAnchor(), `BURST ${formatNumber(total)}`, true);
   if (fight.hp <= 0) finishFight(true);
 }
@@ -348,10 +343,9 @@ function updateFight(dt: number): void {
     world.slash(0.2, 1.9, -1.2, crit);
     world.burst(0.2, 1.7, -1.2, 'oak');
     spawnFloater(world.bossAnchor(), crit ? `CRIT! ${formatNumber(damage)}` : formatNumber(damage), crit);
-    if (crit) {
-      blip(true);
-      world.addShake(0.35);
-    }
+    if (crit) world.addShake(0.35);
+    playSfx(crit ? 'crit' : 'boss');
+    if (crit) haptic(10);
   }
   if (fight.hp <= 0) finishFight(true);
   else if (fight.time <= 0) finishFight(false);
@@ -387,14 +381,25 @@ function updateTarget(): void {
   fill.style.transform = `scaleX(${Math.max(0.04, tree.hp / tree.maxHp)})`;
 }
 
+function bought(ok: boolean): boolean {
+  if (ok) playSfx('upgrade');
+  return ok;
+}
+
+function hatchFanfare(rarity: Rarity): void {
+  const sparkle = rarity === 'epic' || rarity === 'legendary' || rarity === 'mythic';
+  playSfx(sparkle ? 'hatch-rare' : 'hatch');
+  haptic(sparkle ? [8, 24, 12] : 12);
+}
+
 function handle(act: string): void {
   let note = '';
-  if (act === 'buy-strength') note = tryBuyStrength(state) ? 'Strength up' : 'Need more wood';
-  else if (act === 'buy-swing') note = tryBuySwing(state) ? 'Swing quicker' : 'Need more wood';
-  else if (act === 'buy-crit') note = tryBuyCritChance(state) ? 'Crit chance up' : 'Need more wood';
-  else if (act === 'buy-power') note = tryBuyCritPower(state) ? 'Crits hit harder' : 'Need more wood';
+  if (act === 'buy-strength') note = bought(tryBuyStrength(state)) ? 'Strength up' : 'Need more wood';
+  else if (act === 'buy-swing') note = bought(tryBuySwing(state)) ? 'Swing quicker' : 'Need more wood';
+  else if (act === 'buy-crit') note = bought(tryBuyCritChance(state)) ? 'Crit chance up' : 'Need more wood';
+  else if (act === 'buy-power') note = bought(tryBuyCritPower(state)) ? 'Crits hit harder' : 'Need more wood';
   else if (act === 'buy-worker') {
-    if (tryBuyWorker(state)) {
+    if (bought(tryBuyWorker(state))) {
       world.syncWorkers(state.workers, state.unlockedRoomIndex);
       note = 'Worker hired';
     } else note = 'Need more wood';
@@ -402,6 +407,7 @@ function handle(act: string): void {
     const evolved = tryEvolveAxe(state);
     if (evolved.ok) {
       world.syncAxe(state.axeTier);
+      playSfx('upgrade');
       note = `${AXE_TIERS[state.axeTier].name} axe awakened`;
     } else note = evolved.reason === 'cores' ? 'Need Malachite Cores' : 'Astral is the pinnacle';
   } else if (act === 'egg-wood' || act === 'egg-crystal') {
@@ -410,6 +416,7 @@ function handle(act: string): void {
     else {
       world.syncPets(state.pets, state.equipped);
       showHatch(pet);
+      hatchFanfare(pet.rarity);
       note = `${SPECIES_LABEL[pet.species]} hatched`;
     }
   } else if (act.startsWith('equip:')) {
@@ -425,7 +432,7 @@ function handle(act: string): void {
     return;
   } else if (act.startsWith('skill-')) {
     const id = act.slice(6) as SkillId;
-    note = buySkill(state, id) ? 'Perk learned' : 'Need prestige crystals';
+    note = bought(buySkill(state, id)) ? 'Perk learned' : 'Need prestige crystals';
   } else if (act === 'auto-upgrade') {
     if (!autoUpgradeUnlocked(state)) note = 'Unlock Auto Upgrade at the shrine';
     else {
@@ -434,6 +441,7 @@ function handle(act: string): void {
         world.syncWorkers(state.workers, state.unlockedRoomIndex);
         const gain = Math.max(0, result.dpsAfter - result.dpsBefore);
         note = `Auto-upgraded ×${result.buys} (+${formatNumber(gain)} DPS)`;
+        playSfx('auto');
         persist();
       } else note = 'Need more wood';
     }
@@ -443,7 +451,9 @@ function handle(act: string): void {
       world.teleport(0, 2.2, 0);
       world.syncGates(0);
       world.syncWorkers(0, 0);
-      note = `Reborn · +${result.gained} crystals`;
+      note = `Reborn · +${formatNumber(result.gained)} crystals`;
+      playSfx('prestige');
+      haptic([12, 30, 18]);
     } else note = 'Reach 50K run wood first';
   } else if (act === 'unlock-next') {
     const next = ROOMS[state.unlockedRoomIndex + 1];
@@ -453,6 +463,8 @@ function handle(act: string): void {
       const gateZPos = roomCenterZ(next.index) + 14 - 0.2;
       world.burst(0, 1.4, gateZPos, next.kind, 20);
       world.addShake(0.45);
+      playSfx('gate');
+      haptic(16);
       note = `${next.name} is open`;
     } else note = 'Need more wood';
   } else if (act === 'tp-hub') {
@@ -640,6 +652,17 @@ if (loaded.found && loaded.offlineWood > 0) {
   );
 }
 
+const muteBtn = document.querySelector('#mute');
+muteBtn?.addEventListener('pointerdown', (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  const off = toggleMuted();
+  paintMute();
+  if (!off) playSfx('upgrade');
+});
+paintMute();
+bindAudioUnlock();
+
 window.__TIMBER__ = {
   getState: () => state,
   petCount: () => world.petCount(),
@@ -647,6 +670,7 @@ window.__TIMBER__ = {
   chopCount: () => chops,
   pos: () => world.forestPosition(),
   teleport: (x: number, z: number) => world.teleport(x, z, 0),
+  syncPets: () => world.syncPets(state.pets, state.equipped),
 };
 
 let last = performance.now();

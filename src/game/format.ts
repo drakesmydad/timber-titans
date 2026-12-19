@@ -28,6 +28,9 @@ export function formatNumber(value: number): string {
     rounded /= 1000;
     tier += 1;
   }
+  if (tier >= SUFFIXES.length - 1 && rounded >= 1000) {
+    return sign + Math.abs(value).toExponential(2).replace('e+', 'e');
+  }
   const digits2 = rounded >= 100 ? 0 : rounded >= 10 ? 1 : 2;
   return sign + trimFixed(rounded, digits2) + SUFFIXES[tier];
 }

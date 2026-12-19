@@ -74,7 +74,7 @@ function renderUpgrades(state: GameState): string {
   const axeBlock = next
     ? `<div class="axe-card">
         <div><strong>${current.name} Axe</strong><small>Power ×${current.multiplier} · next ${next.name} ×${next.multiplier}</small></div>
-        <button type="button" class="price solid" data-act="buy-axe" ${state.malachite < next.coreCost ? 'disabled' : ''}>${next.coreCost} cores</button>
+        <button type="button" class="price solid" data-act="buy-axe" ${state.malachite < next.coreCost ? 'disabled' : ''}>${formatNumber(next.coreCost)} cores</button>
       </div>`
     : `<div class="axe-card"><div><strong>Astral Axe</strong><small>Pinnacle blade. Strength, swing, and crits never cap.</small></div></div>`;
   const pine = formatNumber(playerDps(state, TREE_STATS.pine.yield));
@@ -124,7 +124,7 @@ function renderPets(state: GameState): string {
         <strong>Wood Egg</strong><small>${formatNumber(woodCost)} wood</small>
       </button>
       <button type="button" class="egg crystal" data-act="egg-crystal" ${state.malachite < coreCost ? 'disabled' : ''}>
-        <strong>Crystal Egg</strong><small>${coreCost} cores</small>
+        <strong>Crystal Egg</strong><small>${formatNumber(coreCost)} cores</small>
       </button>
     </div>
     <p class="lede">${slots} equip slots · hatched pets stay with you through rebirth.</p>
@@ -140,7 +140,7 @@ function renderBosses(state: GameState): string {
         const odds = secs <= BOSS_DURATION ? `Clear in ~${Math.ceil(secs)}s` : 'Long odds — upgrade first';
         return `<article class="boss-card">
           <header><strong>${boss.name}</strong><small>${boss.zone} · HP ${formatNumber(boss.hp)}</small></header>
-          <p>${odds} · reward ${boss.cores}+ cores · beaten ${state.bossesBeaten[index]}</p>
+          <p>${odds} · reward ${formatNumber(boss.cores)}+ cores · beaten ${formatNumber(state.bossesBeaten[index])}</p>
           <button type="button" data-act="fight-${index}">Fight</button>
         </article>`;
       }).join('')}
@@ -183,11 +183,11 @@ function renderPrestige(state: GameState): string {
     },
   ];
   return `<div class="callout">
-      <p>Rebirth resets <strong>wood</strong>, <strong>strength</strong>, <strong>swing</strong>, <strong>crit</strong>, <strong>workers</strong>, and every <strong>stage gate</strong> back to Sapling Clearing. You keep Malachite Cores, your axe tier, every hatched pet, prestige crystals, and skill ranks. The first run starts at strength 30; later runs start at ${rebirthStrength(state.skills)}.</p>
+      <p>Rebirth resets <strong>wood</strong>, <strong>strength</strong>, <strong>swing</strong>, <strong>crit</strong>, <strong>workers</strong>, and every <strong>stage gate</strong> back to Sapling Clearing. You keep Malachite Cores, your axe tier, every hatched pet, prestige crystals, and skill ranks. The first run starts at strength ${formatNumber(30)}; later runs start at ${formatNumber(rebirthStrength(state.skills))}.</p>
     </div>
     <div class="meter"><div style="width:${pct}%"></div></div>
-    <p class="lede">This run ${formatNumber(state.runWood)} / ${formatNumber(PRESTIGE_THRESHOLD)} · rebirth mints <strong>${gain}</strong> crystals.</p>
-    <button type="button" class="wide" data-act="prestige" ${gain <= 0 ? 'disabled' : ''}>${gain > 0 ? `Rebirth for ${gain} crystals` : 'Reach 50K run wood to rebirth'}</button>
+    <p class="lede">This run ${formatNumber(state.runWood)} / ${formatNumber(PRESTIGE_THRESHOLD)} · rebirth mints <strong>${formatNumber(gain)}</strong> crystals.</p>
+    <button type="button" class="wide" data-act="prestige" ${gain <= 0 ? 'disabled' : ''}>${gain > 0 ? `Rebirth for ${formatNumber(gain)} crystals` : 'Reach 50K run wood to rebirth'}</button>
     <div class="stack">
       ${skills
         .map((skill) => {

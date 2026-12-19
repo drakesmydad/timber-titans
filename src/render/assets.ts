@@ -77,11 +77,13 @@ export function cloneModel(library: ModelLibrary, key: string): THREE.Group | nu
   const loaded = library.models.get(key);
   if (!loaded) return null;
   const cloned = SkeletonUtils.clone(loaded.scene) as THREE.Group;
-  cloned.traverse((obj) => {
+    cloned.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
+    // Skinned pets (owl, golem) animate outside their bind-pose bounds and get culled on device.
+    mesh.frustumCulled = false;
     if (Array.isArray(mesh.material)) mesh.material = mesh.material.map((mat) => mat.clone());
     else if (mesh.material) mesh.material = mesh.material.clone();
   });

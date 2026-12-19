@@ -69,12 +69,12 @@ const RARITY_COLOR: Record<Pet['rarity'], number> = {
 };
 
 const FORMATION: [number, number][] = [
-  [-0.72, 0.55],
-  [0.78, 0.62],
-  [-0.2, 0.95],
-  [-1.05, 0.85],
-  [1.1, 0.9],
-  [0.15, 1.15],
+  [-1.05, 0.72],
+  [1.05, 0.72],
+  [-1.75, 1.6],
+  [1.75, 1.6],
+  [-0.58, 2.45],
+  [0.58, 2.45],
 ];
 
 interface TreeActor {
@@ -1276,7 +1276,7 @@ export class World {
       const mesh = made.group;
       if (made.mixer) this.petMixers.push(made.mixer);
       const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(0.18, 0.025, 6, 14),
+        new THREE.TorusGeometry(0.13, 0.016, 6, 16),
         new THREE.MeshBasicMaterial({
           color: RARITY_COLOR[pet.rarity],
           transparent: true,
@@ -1287,7 +1287,7 @@ export class World {
       ring.position.y = 0.02;
       mesh.add(ring);
       const halo = new THREE.Mesh(
-        new THREE.CircleGeometry(0.16, 14),
+        new THREE.CircleGeometry(0.11, 16),
         new THREE.MeshBasicMaterial({
           color: RARITY_COLOR[pet.rarity],
           transparent: true,
@@ -1514,7 +1514,7 @@ export class World {
     for (let i = 0; i < this.petMeshes.length; i++) {
       const slot = FORMATION[i] ?? [0, 2.2];
       this.tmp.set(slot[0], 0, slot[1]).applyQuaternion(this.hero.group.quaternion);
-      const hop = Math.abs(Math.sin(this.time * 3.2 + i)) * 0.07;
+      const hop = Math.abs(Math.sin(this.time * 3.2 + i)) * 0.045;
       this.tmp2.set(hx + this.tmp.x, hop, hz + this.tmp.z);
       this.petMeshes[i].position.lerp(this.tmp2, 1 - Math.exp(-dt * 7));
       this.petMeshes[i].position.y = hop;

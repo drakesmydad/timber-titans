@@ -204,19 +204,112 @@ const PET_KEY: Record<Species, string> = {
   drake: 'dragon',
 };
 
+const PET_TINT: Record<Species, number> = {
+  slime: 0x9be85a,
+  golem: 0x3f8f55,
+  fox: 0xf27d32,
+  owl: 0xd5e6ff,
+  drake: 0xff6a32,
+};
+
+/** Ankle-to-knee. About 40% shorter than the previous 0.72 fox. */
+const PET_HEIGHT = 0.44;
+
+/**
+ * Bake skinned pets into static meshes in world space.
+ * Owl and golem ship with a 100× armature and a 0.01 bind inverse. On iPhone
+ * that combination frustum-culls or collapses the skinned vertices, leaving
+ * only the rarity ring. A static mesh uses the same posed vertices the CPU
+ * already measured, so every species stays visible.
+ */
+function bakeStaticMesh(root: THREE.Object3D): THREE.Group {
+  root.updateWorldMatrix(true, true);
+  const baked = new THREE.Group();
+  const v = new THREE.Vector3();
+  const nrm = new THREE.Vector3();
+  root.traverse((obj) => {
+    const srcMesh = obj as THREE.SkinnedMesh;
+    if (!srcMesh.isMesh) return;
+    const src = srcMesh.geometry;
+    const position = src.getAttribute('position');
+    if (!position || position.count === 0) return;
+    const count = position.count;
+    const positions = new Float32Array(count * 3);
+    const normalAttr = src.getAttribute('normal');
+    const normals = normalAttr ? new Float32Array(count * 3) : null;
+    const normalMatrix = new THREE.Matrix3().getNormalMatrix(srcMesh.matrixWorld);
+    for (let i = 0; i < count; i++) {
+      if (srcMesh.isSkinnedMesh) srcMesh.getVertexPosition(i, v);
+      else v.fromBufferAttribute(position, i);
+      v.applyMatrix4(srcMesh.matrixWorld);
+      if (!Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(v.z)) return;
+      positions[i * 3] = v.x;
+      positions[i * 3 + 1] = v.y;
+      positions[i * 3 + 2] = v.z;
+      if (normals && normalAttr) {
+        nrm.fromBufferAttribute(normalAttr, i).applyMatrix3(normalMatrix).normalize();
+        normals[i * 3] = nrm.x;
+        normals[i * 3 + 1] = nrm.y;
+        normals[i * 3 + 2] = nrm.z;
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    if (normals) geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    const uv = src.getAttribute('uv');
+    if (uv) geo.setAttribute('uv', uv.clone());
+    if (src.index) geo.setIndex(src.index.clone());
+    const mats = Array.isArray(srcMesh.material) ? srcMesh.material : [srcMesh.material];
+    for (const mat of mats) {
+      if (mat) mat.side = THREE.DoubleSide;
+    }
+    const mesh = new THREE.Mesh(geo, srcMesh.material);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    baked.add(mesh);
+  });
+  return baked;
+}
+
+function liftDarkMaterials(root: THREE.Object3D, tint: number): void {
+  const tintColor = new THREE.Color(tint);
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const raw of mats) {
+      const mat = raw as THREE.MeshStandardMaterial;
+      if (!mat?.color) continue;
+      mat.side = THREE.DoubleSide;
+      if (/eye/i.test(mat.name ?? '')) continue;
+      if (mat.map) continue;
+      const lum = mat.color.r * 0.2126 + mat.color.g * 0.7152 + mat.color.b * 0.0722;
+      if (lum >= 0.12) continue;
+      mat.color.copy(tintColor);
+      if (mat.emissive) {
+        mat.emissive.setHex(0x000000);
+        mat.emissiveIntensity = 0;
+      }
+    }
+  });
+}
+
 export function createWorldPet(library: ModelLibrary, species: Species): { group: THREE.Group; mixer?: THREE.AnimationMixer } {
-  const key = PET_KEY[species];
-  const cloned = cloneModel(library, key);
-  if (!cloned) return { group: createPet(species) };
+  const cloned = cloneModel(library, PET_KEY[species]);
+  const procedural = () => ({ group: createPet(species) });
+  if (!cloned) return procedural();
+  const baked = bakeStaticMesh(cloned);
+  if (baked.children.length === 0) return procedural();
+  liftDarkMaterials(baked, PET_TINT[species]);
+  fitModel(baked, PET_HEIGHT);
+  const size = new THREE.Vector3();
+  new THREE.Box3().setFromObject(baked).getSize(size);
+  if (!Number.isFinite(size.y) || size.y < 0.05) return procedural();
+  baked.rotation.y = Math.PI;
   const group = new THREE.Group();
-  fitModel(cloned, 0.72);
-  cloned.rotation.y = Math.PI;
-  group.add(cloned);
-  const mixer = new THREE.AnimationMixer(cloned);
-  const clips = modelAnimations(library, key);
-  const idle = clips.find((clip) => /idle|flying|static/i.test(clip.name)) ?? clips[0];
-  if (idle) mixer.clipAction(idle).play();
-  return { group, mixer };
+  group.add(baked);
+  return { group };
 }
 
 export function createWorldBoss(
